@@ -4,6 +4,19 @@ A custom Android Home Launcher built for **ColorOS 17** (`minSdk 26` / `targetSd
 
 ---
 
+## Download & Install
+- **Direct APK (No `.zip`):** Download `ColorNovaLauncher-v1.1.2.apk` from **[Releases → Latest](../../releases/latest)** and tap to install, or update directly inside **ColorNova Settings → Setup & OTA**.
+
+---
+
+## UI Previews
+
+| Home & Glass Widgets | Frosted Context Popup | Blurred App Drawer | Recents RAM & Settings |
+| :---: | :---: | :---: | :---: |
+| ![Home & Widgets UI Preview](docs/screenshots/home-desktop.svg) | ![Context Popup UI Preview](docs/screenshots/context-popup.svg) | ![Blurred App Drawer UI Preview](docs/screenshots/app-drawer.svg) | ![Recents & Settings UI Preview](docs/screenshots/recents-settings.svg) |
+
+---
+
 ## ColorOS 17 Features & Physics Animations
 - **Parallel Interruptible Spring Engine (`SpringPhysicsEngine`):** Physics-based damped springs (`DynamicAnimation`) for app launches, interruptible swipe-up app drawer drag with velocity handoff, folder morphs, and home edit mode zoom.
 - **Luminous RenderEffect Blur (`BlurHelper`):** Hardware-accelerated Android 12–17 `RenderEffect` backdrop blur and translucent Liquid Glass surfaces across the Dock, Search Bar, App Drawer, Folders, and Fluid Cloud.

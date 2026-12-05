@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="380" height="760" viewBox="0 0 380 760">
+  <defs>
+    <linearGradient id="blurBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3E2A22"/>
+      <stop offset="50%" stop-color="#271D1A"/>
+      <stop offset="100%" stop-color="#1E1716"/>
+    </linearGradient>
+    <radialGradient id="warmOrb1" cx="0.3" cy="0.25" r="0.6">
+      <stop offset="0%" stop-color="#EA580C" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#EA580C" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="warmOrb2" cx="0.75" cy="0.82" r="0.55">
+      <stop offset="0%" stop-color="#0A84FF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="popupCardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#222938" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#141923" stop-opacity="0.90"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Blurred Wallpaper Backdrop -->
+  <rect width="380" height="760" rx="34" fill="url(#blurBg)"/>
+  <rect width="380" height="760" rx="34" fill="url(#warmOrb1)"/>
+  <rect width="380" height="760" rx="34" fill="url(#warmOrb2)"/>
+
+  <!-- Simulated blurred background icons behind scrim -->
+  <g opacity="0.22">
+    <rect x="34" y="130" width="54" height="54" rx="18" fill="#10B981"/>
+    <rect x="116" y="130" width="54" height="54" rx="18" fill="#3B82F6"/>
+    <rect x="198" y="130" width="54" height="54" rx="18" fill="#F59E0B"/>
+    <rect x="280" y="130" width="54" height="54" rx="18" fill="#EC4899"/>
+    <rect x="44" y="654" width="54" height="54" rx="18" fill="#22C55E"/>
+    <rect x="280" y="654" width="54" height="54" rx="18" fill="#6366F1"/>
+  </g>
+
+  <!-- ContextPopupOverlay Card -->
+  <rect x="60" y="160" width="260" height="338" rx="28" fill="url(#popupCardBg)" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="1.2"/>
+
+  <!-- Shortcut Row -->
+  <circle cx="90" cy="196" r="11" fill="#0A84FF" fill-opacity="0.25"/>
+  <text x="90" y="200" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#38BDF8">⚡</text>
+  <text x="116" y="201" font-family="sans-serif" font-size="14.5" fill="#F8FAFC">Search Subscriptions</text>
+
+  <!-- Divider -->
+  <line x1="78" y1="224" x2="302" y2="224" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1"/>
+
+  <!-- Edit & Customize -->
+  <text x="90" y="256" text-anchor="middle" font-family="sans-serif" font-size="15" fill="#E2E8F0">✎</text>
+  <text x="116" y="256" font-family="sans-serif" font-size="14.5" fill="#F8FAFC">Edit &amp; Customize</text>
+  <text x="294" y="256" text-anchor="middle" font-family="sans-serif" font-size="15" fill="#94A3B8">⌄</text>
+
+  <!-- Change Icon -->
+  <text x="90" y="298" text-anchor="middle" font-family="sans-serif" font-size="15" fill="#E2E8F0">◈</text>
+  <text x="116" y="298" font-family="sans-serif" font-size="14.5" fill="#F8FAFC">Change Icon</text>
+
+  <!-- Add to Folder -->
+  <text x="90" y="340" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#E2E8F0">▣</text>
+  <text x="116" y="340" font-family="sans-serif" font-size="14.5" fill="#F8FAFC">Add to Folder</text>
+
+  <!-- Divider -->
+  <line x1="78" y1="366" x2="302" y2="366" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1"/>
+
+  <!-- App info & Remove -->
+  <text x="90" y="396" text-anchor="middle" font-family="sans-serif" font-size="15" fill="#E2E8F0">ⓘ</text>
+  <text x="116" y="396" font-family="sans-serif" font-size="14.5" fill="#F8FAFC">App info</text>
+
+  <text x="90" y="434" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#E2E8F0">✕</text>
+  <text x="116" y="434" font-family="sans-serif" font-size="14.5" fill="#F8FAFC">Remove</text>
+
+  <!-- Divider + Red Uninstall -->
+  <line x1="78" y1="454" x2="302" y2="454" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1"/>
+  <text x="90" y="481" text-anchor="middle" font-family="sans-serif" font-size="15" fill="#FF5A5F">🗑</text>
+  <text x="116" y="481" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#FF5A5F">Uninstall</text>
+
+  <!-- Highlighted Pebble Icon Floating Below -->
+  <rect x="158" y="518" width="64" height="64" rx="22" fill="#EF4444" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2"/>
+  <rect x="174" y="538" width="32" height="24" rx="6" fill="#FFFFFF"/>
+  <polygon points="187,545 187,555 196,550" fill="#EF4444"/>
+  <text x="190" y="602" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">YouTube</text>
+</svg>

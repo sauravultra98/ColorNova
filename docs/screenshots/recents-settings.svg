@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="380" height="760" viewBox="0 0 380 760">
+  <defs>
+    <linearGradient id="recentsBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <radialGradient id="rOrb" cx="0.75" cy="0.25" r="0.55">
+      <stop offset="0%" stop-color="#0A84FF" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glassSurface" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="380" height="760" rx="34" fill="url(#recentsBg)"/>
+  <rect width="380" height="760" rx="34" fill="url(#rOrb)"/>
+
+  <!-- Header -->
+  <text x="24" y="48" font-family="sans-serif" font-size="18" font-weight="700" fill="#F8FAFC">Recent Apps</text>
+  <text x="24" y="66" font-family="sans-serif" font-size="11.5" fill="#94A3B8">Overlap Stack Cards • ColorOS 17</text>
+
+  <!-- Live RAM Bar Card -->
+  <rect x="20" y="84" width="340" height="86" rx="22" fill="url(#glassSurface)" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="1.2"/>
+  <text x="36" y="108" font-family="sans-serif" font-size="12.5" font-weight="700" fill="#FFFFFF">Used: 9.6 GB  •  Free: 6.4 GB (16 GB)</text>
+  <rect x="36" y="120" width="224" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.15"/>
+  <rect x="36" y="120" width="134" height="8" rx="4" fill="#0A84FF"/>
+  <rect x="272" y="110" width="74" height="30" rx="15" fill="#0A84FF"/>
+  <text x="309" y="129" text-anchor="middle" font-family="sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF">Clean RAM</text>
+  <text x="36" y="152" font-family="sans-serif" font-size="11" fill="#94A3B8">Trim cached processes &amp; free background memory</text>
+
+  <!-- Overlap Cards Stack -->
+  <rect x="44" y="196" width="190" height="270" rx="24" fill="#1E293B" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1"/>
+  <rect x="96" y="206" width="196" height="284" rx="24" fill="#253248" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1"/>
+  <rect x="148" y="216" width="206" height="298" rx="26" fill="#0F1C2E" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.4"/>
+  <rect x="166" y="236" width="38" height="38" rx="13" fill="#0A84FF"/>
+  <text x="185" y="261" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">C</text>
+  <text x="214" y="254" font-family="sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">ColorNova</text>
+  <text x="214" y="270" font-family="sans-serif" font-size="11" fill="#94A3B8">Active • v1.1.2</text>
+  <rect x="166" y="294" width="170" height="196" rx="16" fill="#1E293B" stroke="#FFFFFF" stroke-opacity="0.14"/>
+  <text x="251" y="395" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#94A3B8">App Snapshot Card</text>
+
+  <!-- Bottom Tabbed Settings Bar Preview Strip -->
+  <text x="24" y="556" font-family="sans-serif" font-size="13" font-weight="700" fill="#CBD5E1">Bottom-Tab Customization &amp; Themes</text>
+  <rect x="20" y="570" width="340" height="92" rx="22" fill="url(#glassSurface)" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.1"/>
+  <text x="36" y="596" font-family="sans-serif" font-size="12" font-weight="600" fill="#FFFFFF">Theme Style: ColorOS Liquid Glass / Material You</text>
+  <text x="36" y="616" font-family="sans-serif" font-size="12" fill="#CBD5E1">Status Bar Tint: Frosted / Gradient / Solid</text>
+  <text x="36" y="636" font-family="sans-serif" font-size="12" fill="#38BDF8">In-App OTA Updater + Crash Log Exporter</text>
+
+  <!-- Bottom Navigation Pill Tabs -->
+  <rect x="20" y="676" width="340" height="44" rx="22" fill="url(#glassSurface)" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="1"/>
+  <rect x="25" y="681" width="76" height="34" rx="17" fill="#0A84FF"/>
+  <text x="63" y="702" text-anchor="middle" font-family="sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">Setup &amp; OTA</text>
+  <text x="142" y="702" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#CBD5E1">ColorOS 17</text>
+  <text x="224" y="702" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#CBD5E1">Drawer</text>
+  <text x="304" y="702" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#CBD5E1">Look &amp; RAM</text>
+
+  <rect x="145" y="744" width="90" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.6"/>
+</svg>
