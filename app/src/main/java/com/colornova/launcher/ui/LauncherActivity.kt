@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -21,6 +22,7 @@ import android.view.ScaleGestureDetector
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -44,6 +46,7 @@ import com.colornova.launcher.engine.PaletteColors
 import com.colornova.launcher.engine.SpringPhysicsEngine
 import com.colornova.launcher.engine.WidgetHostHelper
 import com.colornova.launcher.model.AppInfo
+import com.colornova.launcher.model.BuiltInWidgetType
 import com.colornova.launcher.model.DesktopItem
 import com.colornova.launcher.model.DockEntry
 import com.colornova.launcher.model.FolderStyle
@@ -52,9 +55,11 @@ import com.colornova.launcher.model.LauncherSettings
 import com.colornova.launcher.model.PageTransition
 import com.colornova.launcher.model.SearchBarPosition
 import com.colornova.launcher.model.SearchBarStyle
+import com.colornova.launcher.model.StatusBarTintStyle
 import com.colornova.launcher.service.LauncherNotificationListener
 import com.colornova.launcher.ui.settings.LauncherSettingsActivity
 import com.colornova.launcher.ui.views.AppDrawerOverlay
+import com.colornova.launcher.ui.views.ContextPopupOverlay
 import com.colornova.launcher.ui.views.DesktopPageGridView
 import com.colornova.launcher.ui.views.DesktopPageTransformer
 import com.colornova.launcher.ui.views.DockView
@@ -62,11 +67,14 @@ import com.colornova.launcher.ui.views.FluidCloudView
 import com.colornova.launcher.ui.views.FolderOverlayView
 import com.colornova.launcher.ui.views.IconPullDownOverlay
 import com.colornova.launcher.ui.views.PageIndicatorView
+import com.colornova.launcher.ui.views.PopupMenuItem
 import com.colornova.launcher.ui.views.RecentsRamOverlay
 import com.colornova.launcher.ui.views.SmartShelfView
 import com.colornova.launcher.ui.views.UniversalSearchOverlay
 import java.util.UUID
+import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallbacks {
 
@@ -87,9 +95,11 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
     private lateinit var iconPullDownOverlay: IconPullDownOverlay
     private lateinit var searchOverlay: UniversalSearchOverlay
     private lateinit var recentsOverlay: RecentsRamOverlay
+    private lateinit var contextPopupOverlay: ContextPopupOverlay
 
     private lateinit var widgetHostHelper: WidgetHostHelper
     private lateinit var wallpaperManager: WallpaperManager
+    private val wallpaperExecutor = Executors.newSingleThreadExecutor()
 
     private var desktopItems: MutableList<DesktopItem> = mutableListOf()
     private var dockEntries: MutableList<DockEntry> = mutableListOf()
@@ -98,6 +108,9 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
     private var editMode = false
     private var resizingWidgetId: String? = null
     private var pendingWidgetInfo: AppWidgetProviderInfo? = null
+    private var lastHomeIntentMs = 0L
+    private var lastWallpaperX = -1f
+    private var lastBlurBehindPx = -1
     private var pendingWidgetId: Int = -1
 
     private var topInset = 0
@@ -145,6 +158,8 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                 reloadAllUi()
                 if (appDrawerOverlay.isOpen()) {
                     appDrawerOverlay.reloadData()
+                } else {
+                    appDrawerOverlay.invalidateData()
                 }
             }
         }
@@ -185,6 +200,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    contextPopupOverlay.visibility == View.VISIBLE -> contextPopupOverlay.hide()
                     recentsOverlay.visibility == View.VISIBLE -> recentsOverlay.hide()
                     searchOverlay.visibility == View.VISIBLE -> searchOverlay.hide()
                     iconPullDownOverlay.visibility == View.VISIBLE -> iconPullDownOverlay.hide()
@@ -233,6 +249,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         app.prefsStore.removeOnSettingsChangedListener(prefsListener)
         app.appRepository.removeOnAppsChangedListener(appsChangedListener)
         LauncherNotificationListener.removeListener(notificationListener)
+        wallpaperExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -240,9 +257,15 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         super.onNewIntent(intent)
         if (!::recentsOverlay.isInitialized) return
         if (Intent.ACTION_MAIN == intent.action) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastHomeIntentMs < 280L) {
+                return
+            }
+            lastHomeIntentMs = now
             CrashLogManager.logEvent("LauncherActivity", "onNewIntent HOME")
             val wasHomeAlready =
-                recentsOverlay.visibility != View.VISIBLE &&
+                contextPopupOverlay.visibility != View.VISIBLE &&
+                    recentsOverlay.visibility != View.VISIBLE &&
                     searchOverlay.visibility != View.VISIBLE &&
                     folderOverlay.visibility != View.VISIBLE &&
                     iconPullDownOverlay.visibility != View.VISIBLE &&
@@ -250,6 +273,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                     !editMode &&
                     isOnDefaultPage()
 
+            contextPopupOverlay.hide()
             recentsOverlay.hide()
             searchOverlay.hide()
             folderOverlay.hide()
@@ -294,6 +318,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         belowDockSearchSlot = FrameLayout(this)
 
         desktopPager = ViewPager2(this).apply {
+            isSaveEnabled = false
             offscreenPageLimit = 2
             setPageTransformer(DesktopPageTransformer { ColorNovaApp.instance.prefsStore.settings.pageTransition })
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
@@ -368,7 +393,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             }
             onAppLongClick = { app, _ -> showDrawerAppContextMenu(app) }
             onDrawerProgressChanged = { progress -> applyOverlayDepthEffect(progress) }
-            onDrawerClosed = { applyOverlayDepthEffect(0f) }
+            onDrawerClosed = { dismissDepthIfNoOtherOverlay() }
         }
         rootFrame.addView(appDrawerOverlay, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -388,7 +413,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                 refreshDesktopAdapter()
             }
             onAddAppsToFolder = { folder -> promptAddAppsToFolder(folder) }
-            onDismissed = { applyOverlayDepthEffect(0f) }
+            onDismissed = { dismissDepthIfNoOtherOverlay() }
         }
         rootFrame.addView(folderOverlay, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -397,7 +422,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
 
         iconPullDownOverlay = IconPullDownOverlay(this).apply {
             onLaunchApp = { app, v -> launchApp(app, v) }
-            onDismissed = { applyOverlayDepthEffect(0f) }
+            onDismissed = { dismissDepthIfNoOtherOverlay() }
         }
         rootFrame.addView(iconPullDownOverlay, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -409,7 +434,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             onExecuteAction = { action ->
                 GestureActionExecutor.execute(this@LauncherActivity, action, null, this@LauncherActivity)
             }
-            onDismissed = { applyOverlayDepthEffect(0f) }
+            onDismissed = { dismissDepthIfNoOtherOverlay() }
         }
         rootFrame.addView(searchOverlay, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -418,9 +443,17 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
 
         recentsOverlay = RecentsRamOverlay(this).apply {
             onLaunchApp = { app, v -> launchApp(app, v) }
-            onDismissed = { applyOverlayDepthEffect(0f) }
+            onDismissed = { dismissDepthIfNoOtherOverlay() }
         }
         rootFrame.addView(recentsOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+
+        contextPopupOverlay = ContextPopupOverlay(this).apply {
+            onDismissed = { dismissDepthIfNoOtherOverlay() }
+        }
+        rootFrame.addView(contextPopupOverlay, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
@@ -489,16 +522,48 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             statusBarTintView.visibility = View.GONE
             return
         }
-        val baseColor = runCatching { Color.parseColor(settings.statusBarTintColorHex) }
-            .getOrDefault(Color.parseColor("#0A84FF"))
-        val topAlpha = (settings.statusBarTintIntensity * 255 / 100).coerceIn(0, 255)
-        val botAlpha = (topAlpha * 0.55f).toInt().coerceIn(0, 255)
-        val topC = Color.argb(topAlpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
-        val botC = Color.argb(botAlpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
-        statusBarTintView.background = android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(topC, botC)
-        )
+        val baseColor = if (settings.statusBarTintColorHex.equals("WALLPAPER", ignoreCase = true)) {
+            currentPalette().accent
+        } else {
+            runCatching { Color.parseColor(settings.statusBarTintColorHex) }
+                .getOrDefault(Color.parseColor("#0A84FF"))
+        }
+        val alpha = (settings.statusBarTintIntensity * 255 / 100).coerceIn(0, 255)
+        val r = Color.red(baseColor)
+        val g = Color.green(baseColor)
+        val b = Color.blue(baseColor)
+
+        when (settings.statusBarTintStyle) {
+            StatusBarTintStyle.GRADIENT -> {
+                val topC = Color.argb(alpha, r, g, b)
+                val midC = Color.argb((alpha * 0.72f).toInt().coerceIn(0, 255), r, g, b)
+                val botC = Color.argb((alpha * 0.25f).toInt().coerceIn(0, 255), r, g, b)
+                statusBarTintView.background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(topC, midC, botC)
+                )
+            }
+            StatusBarTintStyle.SOLID -> {
+                statusBarTintView.background = android.graphics.drawable.ColorDrawable(
+                    Color.argb(alpha, r, g, b)
+                )
+            }
+            StatusBarTintStyle.FROSTED -> {
+                val topC = Color.argb(alpha, (r + 36).coerceAtMost(255), (g + 36).coerceAtMost(255), (b + 36).coerceAtMost(255))
+                val botC = Color.argb((alpha * 0.68f).toInt().coerceIn(0, 255), r, g, b)
+                val layers = arrayOf<android.graphics.drawable.Drawable>(
+                    android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(topC, botC)
+                    ),
+                    android.graphics.drawable.GradientDrawable().apply {
+                        setColor(Color.TRANSPARENT)
+                        setStroke(1, Color.argb((alpha * 0.45f).toInt().coerceIn(18, 120), 255, 255, 255))
+                    }
+                )
+                statusBarTintView.background = android.graphics.drawable.LayerDrawable(layers)
+            }
+        }
         statusBarTintView.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             topInset,
@@ -535,6 +600,13 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         refreshDesktopAdapter()
         pageIndicator.configure(settings.desktopPagesCount, settings.pageIndicatorStyle, palette.accent)
         dockView.bind(dockEntries, settings, palette)
+        if (::appDrawerOverlay.isInitialized) {
+            if (appDrawerOverlay.isOpen()) {
+                appDrawerOverlay.reloadData()
+            } else {
+                appDrawerOverlay.invalidateData()
+            }
+        }
     }
 
     private fun rebuildSearchBars(settings: LauncherSettings, palette: PaletteColors) {
@@ -617,9 +689,38 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         val settings = ColorNovaApp.instance.prefsStore.settings
         val p = progress.coerceIn(0f, 1f)
         if (settings.enableLuminousBlur) {
-            BlurHelper.applyRenderEffectBlur(desktopLayer, settings.blurRadius * p, p > 0.35f)
+            BlurHelper.applyRenderEffectBlur(desktopLayer, settings.blurRadius * p, p > 0.25f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    val canCrossBlur = windowManager.isCrossWindowBlurEnabled
+                    val targetBlur = if (canCrossBlur && p > 0.15f) {
+                        (((settings.blurRadius * 1.4f * p) / 16f).roundToInt() * 16).coerceIn(16, 80)
+                    } else 0
+                    if (targetBlur != lastBlurBehindPx) {
+                        lastBlurBehindPx = targetBlur
+                        val lp = window.attributes
+                        if (targetBlur > 0) {
+                            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                            lp.blurBehindRadius = targetBlur
+                        } else {
+                            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                            lp.blurBehindRadius = 0
+                        }
+                        window.attributes = lp
+                    }
+                }
+            }
         } else {
             BlurHelper.applyRenderEffectBlur(desktopLayer, 0f, false)
+            if (lastBlurBehindPx > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                lastBlurBehindPx = 0
+                runCatching {
+                    val lp = window.attributes
+                    lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                    lp.blurBehindRadius = 0
+                    window.attributes = lp
+                }
+            }
         }
         if (settings.enableWallpaperZoom) {
             val scale = 1f - 0.05f * p
@@ -639,8 +740,12 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             com.colornova.launcher.model.WallpaperScrollMode.OFF -> 0.5f
             com.colornova.launcher.model.WallpaperScrollMode.REVERSE -> 1f - raw
         }
-        runCatching {
-            wallpaperManager.setWallpaperOffsets(token, xOffset, 0.5f)
+        if (abs(xOffset - lastWallpaperX) < 0.02f) return
+        lastWallpaperX = xOffset
+        wallpaperExecutor.execute {
+            runCatching {
+                wallpaperManager.setWallpaperOffsets(token, xOffset, 0.5f)
+            }
         }
     }
 
@@ -712,7 +817,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             when (item) {
                 is DesktopItem.AppShortcut -> repo.findByKey(item.componentKey)?.let { pageApps.add(it) }
                 is DesktopItem.Folder -> item.children.mapNotNull { repo.findByKey(it) }.forEach { pageApps.add(it) }
-                is DesktopItem.Widget -> Unit
+                is DesktopItem.Widget, is DesktopItem.BuiltInWidget -> Unit
             }
         }
         dockEntries.mapNotNull { repo.findByKey(it.componentKey) }.forEach { pageApps.add(it) }
@@ -749,258 +854,345 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
 
     // --- Context Menus & Editors ---
 
+    private fun resolveAppIconBitmap(app: AppInfo): android.graphics.Bitmap {
+        val settings = ColorNovaApp.instance.prefsStore.settings
+        val pack = settings.customIconPacks[app.componentKey]?.takeIf { it.isNotBlank() }
+            ?: settings.iconPackPackage
+        val customDrawable = settings.customIconDrawables[app.componentKey]
+        return ColorNovaApp.instance.iconPackManager.getIconBitmap(
+            componentName = app.componentName,
+            shape = settings.iconShape,
+            packPackage = pack,
+            customDrawableName = customDrawable,
+            sizePx = 192
+        )
+    }
+
+    private fun dismissDepthIfNoOtherOverlay() {
+        val anyOpen = folderOverlay.visibility == View.VISIBLE ||
+            searchOverlay.visibility == View.VISIBLE ||
+            iconPullDownOverlay.visibility == View.VISIBLE ||
+            recentsOverlay.visibility == View.VISIBLE ||
+            appDrawerOverlay.isOpen()
+        if (!anyOpen) applyOverlayDepthEffect(0f)
+    }
+
     private fun showDesktopItemMenu(item: DesktopItem, anchor: View) {
         val repo = ColorNovaApp.instance.appRepository
+        val palette = currentPalette()
         when (item) {
             is DesktopItem.AppShortcut -> {
                 val app = repo.findByKey(item.componentKey) ?: return
                 val shortcuts = repo.getAppShortcuts(app)
-                val options = mutableListOf<String>()
-                shortcuts.forEach { sc ->
-                    options.add("⚡ ${sc.shortLabel ?: sc.longLabel ?: "Shortcut"}")
+                val menuItems = mutableListOf<PopupMenuItem>()
+                shortcuts.take(4).forEach { sc ->
+                    menuItems.add(
+                        PopupMenuItem(
+                            label = (sc.shortLabel ?: sc.longLabel ?: "Shortcut").toString(),
+                            iconGlyph = "⚡",
+                            iconDrawable = ContextPopupOverlay.loadShortcutIcon(this, sc),
+                            onClick = { repo.startShortcut(sc) }
+                        )
+                    )
                 }
-                options.addAll(
-                    listOf(
-                        "Edit (Rename / Icon / Swipe)",
-                        "Change Icon from Icon Pack",
-                        "Add to Folder",
-                        "Move to Free Cell / Page",
-                        "App Info",
-                        "Remove from Home",
-                        "Uninstall (Delete)"
+                val hasShortcuts = shortcuts.isNotEmpty()
+                menuItems.add(
+                    PopupMenuItem(
+                        label = "Edit & Customize",
+                        iconGlyph = "✎",
+                        hasChevron = true,
+                        isDividerBefore = hasShortcuts,
+                        onClick = { showEditDesktopAppDialog(item, app) }
                     )
                 )
-
-                AlertDialog.Builder(this)
-                    .setTitle(item.customLabel ?: repo.getDisplayLabel(app))
-                    .setItems(options.toTypedArray()) { _, idx ->
-                        if (idx < shortcuts.size) {
-                            repo.startShortcut(shortcuts[idx])
-                        } else {
-                            when (options[idx]) {
-                                "Edit (Rename / Icon / Swipe)" -> showEditDesktopAppDialog(item, app)
-                                "Change Icon from Icon Pack" -> promptPickIconFromPack(app)
-                                "Add to Folder" -> promptAddAppToFolder(app, sourceDesktopItem = item)
-                                "Move to Free Cell / Page" -> promptMoveDesktopItem(item)
-                                "App Info" -> openAppInfo(app.packageName)
-                                "Remove from Home" -> {
-                                    desktopItems.removeAll { it.id == item.id }
-                                    saveDesktopItems()
-                                    refreshDesktopAdapter()
-                                }
-                                "Uninstall (Delete)" -> uninstallApp(app.packageName)
-                            }
+                menuItems.add(
+                    PopupMenuItem(
+                        label = "Change Icon",
+                        iconGlyph = "◈",
+                        onClick = { promptPickIconFromPack(app) }
+                    )
+                )
+                menuItems.add(
+                    PopupMenuItem(
+                        label = "Add to Folder",
+                        iconGlyph = "▣",
+                        onClick = { promptAddAppToFolder(app, sourceDesktopItem = item) }
+                    )
+                )
+                menuItems.add(
+                    PopupMenuItem(
+                        label = "Move Page / Cell",
+                        iconGlyph = "⇄",
+                        onClick = { promptMoveDesktopItem(item) }
+                    )
+                )
+                menuItems.add(
+                    PopupMenuItem(
+                        label = "App info",
+                        iconGlyph = "ⓘ",
+                        isDividerBefore = true,
+                        onClick = { openAppInfo(app.packageName) }
+                    )
+                )
+                menuItems.add(
+                    PopupMenuItem(
+                        label = "Remove",
+                        iconGlyph = "✕",
+                        onClick = {
+                            desktopItems.removeAll { it.id == item.id }
+                            saveDesktopItems()
+                            refreshDesktopAdapter()
                         }
-                    }
-                    .show()
+                    )
+                )
+                menuItems.add(
+                    PopupMenuItem(
+                        label = "Uninstall",
+                        iconGlyph = "🗑",
+                        isDestructive = true,
+                        isDividerBefore = true,
+                        onClick = { uninstallApp(app.packageName) }
+                    )
+                )
+                applyOverlayDepthEffect(0.85f)
+                contextPopupOverlay.show(
+                    title = item.customLabel ?: repo.getDisplayLabel(app),
+                    iconBitmap = resolveAppIconBitmap(app),
+                    items = menuItems,
+                    palette = palette
+                )
             }
             is DesktopItem.Folder -> {
-                val opts = arrayOf(
-                    "Open Folder",
-                    "Rename Folder",
-                    "Change Folder Icon (Nova)",
-                    "Reset Folder Icon to Preview",
-                    "Folder Style (${item.folderStyle.label})",
-                    "Add Apps to Folder",
-                    "Swipe-Up Action (${item.swipeUpAction.label})",
-                    "Delete Folder"
-                )
-                AlertDialog.Builder(this)
-                    .setTitle(item.title)
-                    .setItems(opts) { _, which ->
-                        when (which) {
-                            0 -> openFolderOverlay(item)
-                            1 -> promptRenameFolder(item)
-                            2 -> promptPickIconVisual("Choose Folder Icon") { packPkg, drawableName ->
-                                item.customIconPack = packPkg
-                                item.customIconDrawable = drawableName
-                                if (item.folderStyle == FolderStyle.LARGE_2X2 || item.folderStyle == FolderStyle.LARGE_3X3) {
-                                    item.folderStyle = FolderStyle.GRID
-                                    item.spanX = 1
-                                    item.spanY = 1
-                                }
-                                saveDesktopItems()
-                                refreshDesktopAdapter()
+                val settings = ColorNovaApp.instance.prefsStore.settings
+                val folderBmp = if (!item.customIconPack.isNullOrBlank() && !item.customIconDrawable.isNullOrBlank()) {
+                    ColorNovaApp.instance.iconPackManager.getCustomDrawableBitmap(
+                        item.customIconPack!!, item.customIconDrawable!!, settings.iconShape, 192
+                    )
+                } else null
+                val menuItems = listOf(
+                    PopupMenuItem("Open Folder", "▤") { openFolderOverlay(item) },
+                    PopupMenuItem("Rename Folder", "✎") { promptRenameFolder(item) },
+                    PopupMenuItem("Change Folder Icon", "◈", hasChevron = true) {
+                        promptPickIconVisual("Choose Folder Icon") { packPkg, drawableName ->
+                            item.customIconPack = packPkg
+                            item.customIconDrawable = drawableName
+                            if (item.folderStyle == FolderStyle.LARGE_2X2 || item.folderStyle == FolderStyle.LARGE_3X3) {
+                                item.folderStyle = FolderStyle.GRID
+                                item.spanX = 1
+                                item.spanY = 1
                             }
-                            3 -> {
-                                item.customIconPack = null
-                                item.customIconDrawable = null
-                                saveDesktopItems()
-                                refreshDesktopAdapter()
-                            }
-                            4 -> promptFolderStyle(item)
-                            5 -> promptAddAppsToFolder(item)
-                            6 -> promptSwipeActionPicker(item.swipeUpAction, item.swipeUpAppKey) { a, k ->
-                                item.swipeUpAction = a
-                                item.swipeUpAppKey = k
-                                saveDesktopItems()
-                                refreshDesktopAdapter()
-                            }
-                            7 -> {
-                                desktopItems.removeAll { it.id == item.id }
-                                saveDesktopItems()
-                                refreshDesktopAdapter()
-                            }
+                            saveDesktopItems()
+                            refreshDesktopAdapter()
                         }
+                    },
+                    PopupMenuItem("Folder Style (${item.folderStyle.label})", "⊞") { promptFolderStyle(item) },
+                    PopupMenuItem("Add Apps to Folder", "+") { promptAddAppsToFolder(item) },
+                    PopupMenuItem("Swipe-Up (${item.swipeUpAction.label})", "↑") {
+                        promptSwipeActionPicker(item.swipeUpAction, item.swipeUpAppKey) { a, k ->
+                            item.swipeUpAction = a
+                            item.swipeUpAppKey = k
+                            saveDesktopItems()
+                            refreshDesktopAdapter()
+                        }
+                    },
+                    PopupMenuItem("Reset Folder Icon", "↺", isDividerBefore = true) {
+                        item.customIconPack = null
+                        item.customIconDrawable = null
+                        saveDesktopItems()
+                        refreshDesktopAdapter()
+                    },
+                    PopupMenuItem("Delete Folder", "🗑", isDestructive = true, isDividerBefore = true) {
+                        desktopItems.removeAll { it.id == item.id }
+                        saveDesktopItems()
+                        refreshDesktopAdapter()
                     }
-                    .show()
+                )
+                applyOverlayDepthEffect(0.85f)
+                contextPopupOverlay.show(item.title, folderBmp, menuItems, palette)
             }
             is DesktopItem.Widget -> {
-                AlertDialog.Builder(this)
-                    .setTitle("Widget")
-                    .setItems(arrayOf("Resize Widget", "Remove Widget")) { _, which ->
-                        when (which) {
-                            0 -> {
-                                resizingWidgetId = if (resizingWidgetId == item.id) null else item.id
-                                refreshDesktopAdapter()
-                            }
-                            1 -> {
-                                widgetHostHelper.deleteId(item.appWidgetId)
-                                desktopItems.removeAll { it.id == item.id }
-                                saveDesktopItems()
-                                refreshDesktopAdapter()
-                            }
-                        }
+                val menuItems = listOf(
+                    PopupMenuItem("Resize Widget", "⤢", isAccent = true) {
+                        resizingWidgetId = if (resizingWidgetId == item.id) null else item.id
+                        refreshDesktopAdapter()
+                    },
+                    PopupMenuItem("Remove Widget", "🗑", isDestructive = true, isDividerBefore = true) {
+                        widgetHostHelper.deleteId(item.appWidgetId)
+                        desktopItems.removeAll { it.id == item.id }
+                        saveDesktopItems()
+                        refreshDesktopAdapter()
                     }
-                    .show()
+                )
+                applyOverlayDepthEffect(0.85f)
+                contextPopupOverlay.show("Widget", null, menuItems, palette)
+            }
+            is DesktopItem.BuiltInWidget -> {
+                val menuItems = listOf(
+                    PopupMenuItem("Resize Widget", "⤢", isAccent = true) {
+                        resizingWidgetId = if (resizingWidgetId == item.id) null else item.id
+                        refreshDesktopAdapter()
+                    },
+                    PopupMenuItem("Remove Widget", "🗑", isDestructive = true, isDividerBefore = true) {
+                        desktopItems.removeAll { it.id == item.id }
+                        saveDesktopItems()
+                        refreshDesktopAdapter()
+                    }
+                )
+                applyOverlayDepthEffect(0.85f)
+                contextPopupOverlay.show(item.widgetType.label, null, menuItems, palette)
             }
         }
     }
 
     private fun showDrawerAppContextMenu(app: AppInfo) {
         val repo = ColorNovaApp.instance.appRepository
+        val palette = currentPalette()
         val shortcuts = repo.getAppShortcuts(app)
-        val options = mutableListOf<String>()
-        shortcuts.forEach { sc -> options.add("⚡ ${sc.shortLabel ?: sc.longLabel ?: "Shortcut"}") }
-        options.addAll(
-            listOf(
-                "Add to Home Screen",
-                "Add to Folder",
-                "Add to Dock",
-                "Rename / Edit Label",
-                "Change Icon from Icon Pack",
-                "Reset Icon & Label",
-                "Hide from App Drawer",
-                "App Info",
-                "Uninstall (Delete)"
-            )
-        )
-        AlertDialog.Builder(this)
-            .setTitle(repo.getDisplayLabel(app))
-            .setItems(options.toTypedArray()) { _, idx ->
-                if (idx < shortcuts.size) {
-                    appDrawerOverlay.closeWithSpring()
-                    repo.startShortcut(shortcuts[idx])
-                } else {
-                    when (options[idx]) {
-                        "Add to Home Screen" -> {
-                            addAppToCurrentPage(app)
-                            appDrawerOverlay.closeWithSpring()
-                        }
-                        "Add to Folder" -> promptAddAppToFolder(app, sourceDesktopItem = null)
-                        "Add to Dock" -> {
-                            addAppToDock(app)
-                            appDrawerOverlay.closeWithSpring()
-                        }
-                        "Rename / Edit Label" -> promptRenameGlobalApp(app)
-                        "Change Icon from Icon Pack" -> promptPickIconFromPack(app)
-                        "Reset Icon & Label" -> {
-                            ColorNovaApp.instance.prefsStore.updateSettings {
-                                it.customLabels.remove(app.componentKey)
-                                it.customIconDrawables.remove(app.componentKey)
-                                it.customIconPacks.remove(app.componentKey)
-                            }
-                            ColorNovaApp.instance.iconPackManager.clearCache()
-                            appDrawerOverlay.reloadData()
-                        }
-                        "Hide from App Drawer" -> {
-                            ColorNovaApp.instance.prefsStore.updateSettings {
-                                it.hiddenApps.add(app.componentKey)
-                            }
-                            appDrawerOverlay.reloadData()
-                        }
-                        "App Info" -> openAppInfo(app.packageName)
-                        "Uninstall (Delete)" -> uninstallApp(app.packageName)
+        val menuItems = mutableListOf<PopupMenuItem>()
+        shortcuts.take(4).forEach { sc ->
+            menuItems.add(
+                PopupMenuItem(
+                    label = (sc.shortLabel ?: sc.longLabel ?: "Shortcut").toString(),
+                    iconGlyph = "⚡",
+                    iconDrawable = ContextPopupOverlay.loadShortcutIcon(this, sc),
+                    onClick = {
+                        appDrawerOverlay.closeWithSpring()
+                        repo.startShortcut(sc)
                     }
-                }
+                )
+            )
+        }
+        menuItems.add(
+            PopupMenuItem("Add to Home", "⊞", isDividerBefore = shortcuts.isNotEmpty()) {
+                addAppToCurrentPage(app)
+                appDrawerOverlay.closeWithSpring()
             }
-            .show()
+        )
+        menuItems.add(PopupMenuItem("Add to Folder", "▣") { promptAddAppToFolder(app, sourceDesktopItem = null) })
+        menuItems.add(
+            PopupMenuItem("Add to Dock", "▬") {
+                addAppToDock(app)
+                appDrawerOverlay.closeWithSpring()
+            }
+        )
+        menuItems.add(PopupMenuItem("Rename App", "✎", isDividerBefore = true) { promptRenameGlobalApp(app) })
+        menuItems.add(PopupMenuItem("Change Icon", "◈") { promptPickIconFromPack(app) })
+        menuItems.add(
+            PopupMenuItem("Reset Icon & Label", "↺") {
+                ColorNovaApp.instance.prefsStore.updateSettings {
+                    it.customLabels.remove(app.componentKey)
+                    it.customIconDrawables.remove(app.componentKey)
+                    it.customIconPacks.remove(app.componentKey)
+                }
+                ColorNovaApp.instance.iconPackManager.clearCache()
+                appDrawerOverlay.reloadData()
+            }
+        )
+        menuItems.add(
+            PopupMenuItem("Hide from Drawer", "◌") {
+                ColorNovaApp.instance.prefsStore.updateSettings {
+                    it.hiddenApps.add(app.componentKey)
+                }
+                appDrawerOverlay.reloadData()
+            }
+        )
+        menuItems.add(PopupMenuItem("App info", "ⓘ", isDividerBefore = true) { openAppInfo(app.packageName) })
+        menuItems.add(PopupMenuItem("Uninstall", "🗑", isDestructive = true, isDividerBefore = true) { uninstallApp(app.packageName) })
+
+        applyOverlayDepthEffect(0.85f)
+        contextPopupOverlay.show(
+            title = repo.getDisplayLabel(app),
+            iconBitmap = resolveAppIconBitmap(app),
+            items = menuItems,
+            palette = palette
+        )
     }
 
     private fun showDockEntryMenu(entry: DockEntry, anchor: View) {
         val repo = ColorNovaApp.instance.appRepository
+        val palette = currentPalette()
         if (entry.isFolder) {
-            val opts = arrayOf(
-                "Change Folder Icon (Nova)",
-                "Reset Folder Icon to Preview",
-                "Swipe-Up Action (${entry.swipeUpAction.label})",
-                "Remove from Dock"
-            )
-            AlertDialog.Builder(this)
-                .setTitle(entry.folderTitle ?: "Dock Folder")
-                .setItems(opts) { _, which ->
-                    when (which) {
-                        0 -> promptPickIconVisual("Choose Dock Folder Icon") { packPkg, drawableName ->
-                            entry.customIconPack = packPkg
-                            entry.customIconDrawable = drawableName
-                            saveDockEntries()
-                            dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
-                        }
-                        1 -> {
-                            entry.customIconPack = null
-                            entry.customIconDrawable = null
-                            saveDockEntries()
-                            dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
-                        }
-                        2 -> promptSwipeActionPicker(entry.swipeUpAction, entry.swipeUpAppKey) { a, k ->
-                            entry.swipeUpAction = a
-                            entry.swipeUpAppKey = k
-                            saveDockEntries()
-                            dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
-                        }
-                        3 -> {
-                            dockEntries.removeAll { it.id == entry.id }
-                            saveDockEntries()
-                            dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
-                        }
-                    }
-                }
-                .show()
-            return
-        }
-
-        val app = repo.findByKey(entry.componentKey)
-        val opts = mutableListOf(
-            "Rename / Edit Label",
-            "Change Icon from Icon Pack",
-            "Swipe-Up Action (${entry.swipeUpAction.label})",
-            "Replace with Another App",
-            "Remove from Dock"
-        )
-        if (app != null) opts.add("Uninstall (Delete)")
-
-        AlertDialog.Builder(this)
-            .setTitle(app?.let { repo.getDisplayLabel(it) } ?: "Dock Item")
-            .setItems(opts.toTypedArray()) { _, which ->
-                when (opts[which]) {
-                    "Rename / Edit Label" -> if (app != null) promptRenameGlobalApp(app)
-                    "Change Icon from Icon Pack" -> if (app != null) promptPickIconFromPack(app)
-                    "Replace with Another App" -> promptPickAppForDock(entry.page, entry.slot)
-                    "Remove from Dock" -> {
-                        dockEntries.removeAll { it.id == entry.id }
+            val menuItems = listOf(
+                PopupMenuItem("Change Folder Icon", "◈", hasChevron = true) {
+                    promptPickIconVisual("Choose Dock Folder Icon") { packPkg, drawableName ->
+                        entry.customIconPack = packPkg
+                        entry.customIconDrawable = drawableName
                         saveDockEntries()
                         dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
                     }
-                    "Uninstall (Delete)" -> if (app != null) uninstallApp(app.packageName)
-                    else -> promptSwipeActionPicker(entry.swipeUpAction, entry.swipeUpAppKey) { a, k ->
+                },
+                PopupMenuItem("Reset Folder Icon", "↺") {
+                    entry.customIconPack = null
+                    entry.customIconDrawable = null
+                    saveDockEntries()
+                    dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
+                },
+                PopupMenuItem("Swipe-Up (${entry.swipeUpAction.label})", "↑") {
+                    promptSwipeActionPicker(entry.swipeUpAction, entry.swipeUpAppKey) { a, k ->
                         entry.swipeUpAction = a
                         entry.swipeUpAppKey = k
                         saveDockEntries()
                         dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
                     }
+                },
+                PopupMenuItem("Remove from Dock", "✕", isDestructive = true, isDividerBefore = true) {
+                    dockEntries.removeAll { it.id == entry.id }
+                    saveDockEntries()
+                    dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
+                }
+            )
+            applyOverlayDepthEffect(0.85f)
+            contextPopupOverlay.show(entry.folderTitle ?: "Dock Folder", null, menuItems, palette)
+            return
+        }
+
+        val app = repo.findByKey(entry.componentKey)
+        val menuItems = mutableListOf<PopupMenuItem>()
+        if (app != null) {
+            repo.getAppShortcuts(app).take(3).forEach { sc ->
+                menuItems.add(
+                    PopupMenuItem(
+                        label = (sc.shortLabel ?: sc.longLabel ?: "Shortcut").toString(),
+                        iconGlyph = "⚡",
+                        iconDrawable = ContextPopupOverlay.loadShortcutIcon(this, sc),
+                        onClick = { repo.startShortcut(sc) }
+                    )
+                )
+            }
+            menuItems.add(PopupMenuItem("Rename App", "✎", isDividerBefore = menuItems.isNotEmpty()) { promptRenameGlobalApp(app) })
+            menuItems.add(PopupMenuItem("Change Icon", "◈") { promptPickIconFromPack(app) })
+        }
+        menuItems.add(
+            PopupMenuItem("Swipe-Up (${entry.swipeUpAction.label})", "↑") {
+                promptSwipeActionPicker(entry.swipeUpAction, entry.swipeUpAppKey) { a, k ->
+                    entry.swipeUpAction = a
+                    entry.swipeUpAppKey = k
+                    saveDockEntries()
+                    dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
                 }
             }
-            .show()
+        )
+        menuItems.add(PopupMenuItem("Replace App", "⇄") { promptPickAppForDock(entry.page, entry.slot) })
+        if (app != null) {
+            menuItems.add(PopupMenuItem("App info", "ⓘ", isDividerBefore = true) { openAppInfo(app.packageName) })
+        }
+        menuItems.add(
+            PopupMenuItem("Remove from Dock", "✕") {
+                dockEntries.removeAll { it.id == entry.id }
+                saveDockEntries()
+                dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
+            }
+        )
+        if (app != null) {
+            menuItems.add(PopupMenuItem("Uninstall", "🗑", isDestructive = true, isDividerBefore = true) { uninstallApp(app.packageName) })
+        }
+        applyOverlayDepthEffect(0.85f)
+        contextPopupOverlay.show(
+            title = app?.let { repo.getDisplayLabel(it) } ?: "Dock Item",
+            iconBitmap = app?.let { resolveAppIconBitmap(it) },
+            items = menuItems,
+            palette = palette
+        )
     }
 
     private fun promptAddAppToFolder(app: AppInfo, sourceDesktopItem: DesktopItem.AppShortcut?) {
@@ -1465,39 +1657,70 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
     }
 
     private fun promptAddWidget() {
+        val builtIns = BuiltInWidgetType.entries
         val providers = widgetHostHelper.getInstalledProviders()
-        if (providers.isEmpty()) {
-            Toast.makeText(this, "No widgets available", Toast.LENGTH_SHORT).show()
-            return
-        }
         val pm = packageManager
-        val labels = providers.map { info ->
+
+        val labels = mutableListOf<String>()
+        builtIns.forEach { labels.add("✨ ColorNova — ${it.label}") }
+        providers.forEach { info ->
             val appName = runCatching {
                 pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName, 0)).toString()
             }.getOrDefault(info.provider.packageName)
-            "$appName — ${info.loadLabel(pm)}"
-        }.toTypedArray()
+            labels.add("$appName — ${info.loadLabel(pm)}")
+        }
+
+        if (labels.isEmpty()) {
+            Toast.makeText(this, "No widgets available", Toast.LENGTH_SHORT).show()
+            return
+        }
 
         AlertDialog.Builder(this)
             .setTitle("Add Widget")
-            .setItems(labels) { _, idx ->
-                val info = providers[idx]
-                val id = widgetHostHelper.allocateId()
-                if (widgetHostHelper.bindWidgetIfAllowed(id, info)) {
-                    finalizeWidgetPlacement(id, info)
+            .setItems(labels.toTypedArray()) { _, idx ->
+                if (idx < builtIns.size) {
+                    insertBuiltInWidgetOnDesktop(builtIns[idx])
                 } else {
-                    pendingWidgetId = id
-                    pendingWidgetInfo = info
-                    runCatching {
-                        bindWidgetLauncher.launch(widgetHostHelper.createBindIntent(id, info))
-                    }.onFailure { err ->
-                        CrashLogManager.logError("Widget", "Failed launching widget bind", err)
-                        widgetHostHelper.deleteId(id)
-                        Toast.makeText(this, "Could not bind widget on this device", Toast.LENGTH_SHORT).show()
+                    val info = providers[idx - builtIns.size]
+                    val id = widgetHostHelper.allocateId()
+                    if (widgetHostHelper.bindWidgetIfAllowed(id, info)) {
+                        finalizeWidgetPlacement(id, info)
+                    } else {
+                        pendingWidgetId = id
+                        pendingWidgetInfo = info
+                        runCatching {
+                            bindWidgetLauncher.launch(widgetHostHelper.createBindIntent(id, info))
+                        }.onFailure { err ->
+                            CrashLogManager.logError("Widget", "Failed launching widget bind", err)
+                            widgetHostHelper.deleteId(id)
+                            Toast.makeText(this, "Could not bind widget on this device", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
             .show()
+    }
+
+    private fun insertBuiltInWidgetOnDesktop(type: BuiltInWidgetType) {
+        val settings = ColorNovaApp.instance.prefsStore.settings
+        val page = currentDesktopPageIndex()
+        val spanX = type.defaultSpanX.coerceIn(1, settings.desktopCols)
+        val spanY = type.defaultSpanY.coerceIn(1, settings.desktopRows)
+        val cell = findFreeCell(page, spanX, spanY) ?: (0 to 0)
+        desktopItems.add(
+            DesktopItem.BuiltInWidget(
+                id = UUID.randomUUID().toString(),
+                page = page,
+                cellX = cell.first,
+                cellY = cell.second,
+                spanX = spanX,
+                spanY = spanY,
+                widgetType = type
+            )
+        )
+        saveDesktopItems()
+        refreshDesktopAdapter()
+        setEditMode(false)
     }
 
     private fun finalizeWidgetPlacement(appWidgetId: Int, info: AppWidgetProviderInfo) {
@@ -1628,6 +1851,10 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             val pageGrid = DesktopPageGridView(this@LauncherActivity).apply {
                 onLaunchApp = { app, v -> launchApp(app, v) }
                 onOpenFolder = { folder -> openFolderOverlay(folder) }
+                onOpenSearch = { openUniversalSearch() }
+                onOpenSettings = {
+                    startActivity(Intent(this@LauncherActivity, LauncherSettingsActivity::class.java))
+                }
                 onItemLongClick = { item, v -> showDesktopItemMenu(item, v) }
                 onSwipeUpItem = { action, appKey ->
                     GestureActionExecutor.execute(this@LauncherActivity, action, appKey, this@LauncherActivity)
@@ -1639,7 +1866,9 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                     refreshDesktopAdapter()
                 }
                 onWidgetDeleteRequested = { w ->
-                    widgetHostHelper.deleteId(w.appWidgetId)
+                    if (w is DesktopItem.Widget) {
+                        widgetHostHelper.deleteId(w.appWidgetId)
+                    }
                     desktopItems.removeAll { it.id == w.id }
                     resizingWidgetId = null
                     saveDesktopItems()
@@ -1680,7 +1909,11 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             }
 
             override fun onLongPress(e: MotionEvent) {
-                if (!appDrawerOverlay.isOpen() && folderOverlay.visibility != View.VISIBLE && searchOverlay.visibility != View.VISIBLE) {
+                if (!appDrawerOverlay.isOpen() &&
+                    contextPopupOverlay.visibility != View.VISIBLE &&
+                    folderOverlay.visibility != View.VISIBLE &&
+                    searchOverlay.visibility != View.VISIBLE
+                ) {
                     setEditMode(!editMode)
                 }
             }
@@ -1699,6 +1932,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
 
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
             if (appDrawerOverlay.isOpen() ||
+                contextPopupOverlay.visibility == View.VISIBLE ||
                 folderOverlay.visibility == View.VISIBLE ||
                 searchOverlay.visibility == View.VISIBLE ||
                 iconPullDownOverlay.visibility == View.VISIBLE ||

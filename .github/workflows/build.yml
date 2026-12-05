@@ -119,23 +119,17 @@ jobs:
           gradle assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "${{ steps.meta.outputs.apk_name }}"
 
-      - name: Remove Older APK Assets from Latest Release
+      - name: Remove Older APK & Zip Assets from Latest Release
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ASSETS=$(gh release view latest --json assets -q '.assets[].name' 2>/dev/null || true)
           for asset in $ASSETS; do
-            if [[ "$asset" == ColorNovaLauncher-v*.apk && "$asset" != "${{ steps.meta.outputs.apk_name }}" ]]; then
+            if [[ ("$asset" == ColorNovaLauncher-v*.apk || "$asset" == *.zip) && "$asset" != "${{ steps.meta.outputs.apk_name }}" ]]; then
               gh release delete-asset latest "$asset" -y || true
             fi
           done
-
-      - name: Upload APK Workflow Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ColorNovaLauncher-APK
-          path: ${{ steps.meta.outputs.apk_name }}
 
       - name: Publish Direct APK & update.json to GitHub Releases
         if: github.event_name != 'pull_request'

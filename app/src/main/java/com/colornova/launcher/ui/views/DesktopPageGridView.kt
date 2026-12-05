@@ -25,8 +25,10 @@ class DesktopPageGridView(context: Context) : FrameLayout(context) {
     var onOpenFolder: ((DesktopItem.Folder) -> Unit)? = null
     var onItemLongClick: ((DesktopItem, View) -> Unit)? = null
     var onSwipeUpItem: ((GestureAction, String?) -> Unit)? = null
-    var onWidgetResizeRequested: ((DesktopItem.Widget, Int, Int) -> Unit)? = null
-    var onWidgetDeleteRequested: ((DesktopItem.Widget) -> Unit)? = null
+    var onOpenSearch: (() -> Unit)? = null
+    var onOpenSettings: (() -> Unit)? = null
+    var onWidgetResizeRequested: ((DesktopItem, Int, Int) -> Unit)? = null
+    var onWidgetDeleteRequested: ((DesktopItem) -> Unit)? = null
 
     private var boundItems: List<DesktopItem> = emptyList()
     private var widgetHostHelper: WidgetHostHelper? = null
@@ -125,11 +127,27 @@ class DesktopPageGridView(context: Context) : FrameLayout(context) {
                     container.tag = item
                     addView(container)
                 }
+                is DesktopItem.BuiltInWidget -> {
+                    val container = FrameLayout(context)
+                    val wView = BuiltInWidgetView(context).apply {
+                        onOpenSearch = { this@DesktopPageGridView.onOpenSearch?.invoke() }
+                        onOpenSettings = { this@DesktopPageGridView.onOpenSettings?.invoke() }
+                        onWidgetLongClick = { onItemLongClick?.invoke(item, container) }
+                        bind(item.widgetType, palette)
+                    }
+                    container.addView(wView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                    if (resizingWidgetId == item.id || editMode) {
+                        val overlay = createWidgetResizeOverlay(item, palette)
+                        container.addView(overlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                    }
+                    container.tag = item
+                    addView(container)
+                }
             }
         }
     }
 
-    private fun createWidgetResizeOverlay(widget: DesktopItem.Widget, palette: PaletteColors): View {
+    private fun createWidgetResizeOverlay(widget: DesktopItem, palette: PaletteColors): View {
         val dp = resources.displayMetrics.density
         val frame = FrameLayout(context).apply {
             background = GradientDrawable().apply {

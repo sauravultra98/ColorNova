@@ -192,8 +192,19 @@ class AppRepository(
         }
         prefsStore.saveDockEntries(dockEntries)
 
-        // Populate page 0 with a ColorOS Large 2x2 Folder + popular apps
+        // Populate page 0 with ColorOS Flux Clock Widget + Large 2x2 Folder + popular apps
         val desktopItems = mutableListOf<DesktopItem>()
+        desktopItems.add(
+            DesktopItem.BuiltInWidget(
+                id = UUID.randomUUID().toString(),
+                page = 0,
+                cellX = 0,
+                cellY = 0,
+                spanX = settings.desktopCols.coerceAtMost(4),
+                spanY = 2,
+                widgetType = com.colornova.launcher.model.BuiltInWidgetType.FLUX_CLOCK
+            )
+        )
         val remaining = apps.filterNot { dockPicked.contains(it) }
         val folderApps = remaining.take(6)
         if (folderApps.size >= 3) {

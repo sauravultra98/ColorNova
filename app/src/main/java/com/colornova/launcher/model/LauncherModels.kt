@@ -145,6 +145,19 @@ enum class ThemeStyle(val label: String) {
     PURE_MINIMAL("Pure Minimal")
 }
 
+enum class StatusBarTintStyle(val label: String) {
+    GRADIENT("Smooth Fade Gradient"),
+    SOLID("Uniform Translucent Bar"),
+    FROSTED("Frosted Glass Strip")
+}
+
+enum class BuiltInWidgetType(val label: String, val defaultSpanX: Int, val defaultSpanY: Int) {
+    FLUX_CLOCK("ColorOS Flux Clock & Date (4×2)", 4, 2),
+    RAM_MONITOR("Live RAM & Storage Glass Card (4×2)", 4, 2),
+    GLASS_SEARCH("ColorOS Search & Battery Pill (4×1)", 4, 1),
+    QUICK_NOTE("Liquid Glass Quick Note (4×2)", 4, 2)
+}
+
 data class AppInfo(
     val packageName: String,
     val activityName: String,
@@ -208,6 +221,16 @@ sealed class DesktopItem {
         val providerComponent: String
     ) : DesktopItem()
 
+    data class BuiltInWidget(
+        override val id: String,
+        override var page: Int,
+        override var cellX: Int,
+        override var cellY: Int,
+        override var spanX: Int = 4,
+        override var spanY: Int = 2,
+        val widgetType: BuiltInWidgetType
+    ) : DesktopItem()
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("page", page)
@@ -237,6 +260,10 @@ sealed class DesktopItem {
                 put("type", "widget")
                 put("appWidgetId", appWidgetId)
                 put("providerComponent", providerComponent)
+            }
+            is BuiltInWidget -> {
+                put("type", "builtin_widget")
+                put("widgetType", widgetType.name)
             }
         }
     }
@@ -294,6 +321,15 @@ sealed class DesktopItem {
                     spanY = spanY,
                     appWidgetId = obj.optInt("appWidgetId", -1),
                     providerComponent = obj.optString("providerComponent")
+                )
+                "builtin_widget" -> BuiltInWidget(
+                    id = id,
+                    page = page,
+                    cellX = cellX,
+                    cellY = cellY,
+                    spanX = spanX,
+                    spanY = spanY,
+                    widgetType = safeEnum(obj.optString("widgetType"), BuiltInWidgetType.FLUX_CLOCK)
                 )
                 else -> null
             }
@@ -418,12 +454,12 @@ data class LauncherSettings(
     var searchBarPosition: SearchBarPosition = SearchBarPosition.ABOVE_DOCK,
     var searchBarStyle: SearchBarStyle = SearchBarStyle.LIQUID_GLASS,
 
-    // App Drawer (Nova)
+    // App Drawer (Nova + ColorOS 17)
     var drawerLayout: DrawerLayoutMode = DrawerLayoutMode.VERTICAL_GRID,
-    var drawerCols: Int = 4,
+    var drawerCols: Int = 5,
     var drawerShowSuggestions: Boolean = true,
-    var drawerSearchPosition: DrawerSearchPosition = DrawerSearchPosition.TOP,
-    var drawerBackgroundAlpha: Int = 195,
+    var drawerSearchPosition: DrawerSearchPosition = DrawerSearchPosition.BOTTOM,
+    var drawerBackgroundAlpha: Int = 95,
     var drawerBlur: Boolean = true,
     var drawerFastScroll: Boolean = true,
     var drawerTabsEnabled: Boolean = true,
@@ -447,6 +483,7 @@ data class LauncherSettings(
 
     // Status Bar Background Tint
     var statusBarBlueEnabled: Boolean = false,
+    var statusBarTintStyle: StatusBarTintStyle = StatusBarTintStyle.GRADIENT,
     var statusBarTintColorHex: String = "#0A84FF",
     var statusBarTintIntensity: Int = 60,
 
@@ -539,6 +576,7 @@ data class LauncherSettings(
         put("glassOpacity", glassOpacity)
 
         put("statusBarBlueEnabled", statusBarBlueEnabled)
+        put("statusBarTintStyle", statusBarTintStyle.name)
         put("statusBarTintColorHex", statusBarTintColorHex)
         put("statusBarTintIntensity", statusBarTintIntensity)
 
@@ -609,7 +647,7 @@ data class LauncherSettings(
             s.drawerCols = obj.optInt("drawerCols", s.drawerCols).coerceIn(3, 8)
             s.drawerShowSuggestions = obj.optBoolean("drawerShowSuggestions", s.drawerShowSuggestions)
             s.drawerSearchPosition = safeEnum(obj.optString("drawerSearchPosition"), s.drawerSearchPosition)
-            s.drawerBackgroundAlpha = obj.optInt("drawerBackgroundAlpha", s.drawerBackgroundAlpha).coerceIn(60, 255)
+            s.drawerBackgroundAlpha = obj.optInt("drawerBackgroundAlpha", s.drawerBackgroundAlpha).coerceIn(30, 255)
             s.drawerBlur = obj.optBoolean("drawerBlur", s.drawerBlur)
             s.drawerFastScroll = obj.optBoolean("drawerFastScroll", s.drawerFastScroll)
             s.drawerTabsEnabled = obj.optBoolean("drawerTabsEnabled", s.drawerTabsEnabled)
@@ -630,6 +668,7 @@ data class LauncherSettings(
             s.glassOpacity = obj.optInt("glassOpacity", s.glassOpacity).coerceIn(60, 255)
 
             s.statusBarBlueEnabled = obj.optBoolean("statusBarBlueEnabled", s.statusBarBlueEnabled)
+            s.statusBarTintStyle = safeEnum(obj.optString("statusBarTintStyle"), s.statusBarTintStyle)
             s.statusBarTintColorHex = obj.optString("statusBarTintColorHex", s.statusBarTintColorHex).ifBlank { "#0A84FF" }
             s.statusBarTintIntensity = obj.optInt("statusBarTintIntensity", s.statusBarTintIntensity).coerceIn(0, 100)
 

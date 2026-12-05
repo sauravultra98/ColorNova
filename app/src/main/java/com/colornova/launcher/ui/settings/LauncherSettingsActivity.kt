@@ -50,6 +50,7 @@ import com.colornova.launcher.model.RecentsMode
 import com.colornova.launcher.model.RecentsStyle
 import com.colornova.launcher.model.SearchBarPosition
 import com.colornova.launcher.model.SearchBarStyle
+import com.colornova.launcher.model.StatusBarTintStyle
 import com.colornova.launcher.model.ThemePalette
 import com.colornova.launcher.model.ThemeStyle
 import com.colornova.launcher.model.WallpaperScrollMode
@@ -627,7 +628,7 @@ class LauncherSettingsActivity : AppCompatActivity() {
             prefs.updateSettings { it.drawerSearchPosition = chosen }
             rebuildUi()
         }
-        addSliderRow(panel, "Background Opacity", s.drawerBackgroundAlpha, 80, 255, palette) { v ->
+        addSliderRow(panel, "Background Tint Opacity", s.drawerBackgroundAlpha, 30, 255, palette) { v ->
             prefs.updateSettings { it.drawerBackgroundAlpha = v }
         }
         addToggleRow(panel, "Suggested Apps Row", "Frequently used apps row at top of drawer", s.drawerShowSuggestions, palette) { v ->
@@ -699,12 +700,20 @@ class LauncherSettingsActivity : AppCompatActivity() {
             rebuildUi()
         }
 
-        addGroupLabel(panel, "STATUS BAR BACKGROUND", palette)
-        addToggleRow(panel, "Status Bar Background Tint", "Enable blue or custom frosted gradient behind status bar", s.statusBarBlueEnabled, palette) { v ->
+        addGroupLabel(panel, "STATUS BAR BACKGROUND & TINT", palette)
+        addToggleRow(panel, "Status Bar Background Tint", "Enable translucent, gradient, or frosted tint behind status bar", s.statusBarBlueEnabled, palette) { v ->
             prefs.updateSettings { it.statusBarBlueEnabled = v }
+        }
+        addEnumRow(panel, "Status Bar Tint Style", s.statusBarTintStyle.label, StatusBarTintStyle.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings {
+                it.statusBarTintStyle = chosen
+                it.statusBarBlueEnabled = true
+            }
+            rebuildUi()
         }
         val sbPresets = listOf(
             "ColorOS Blue" to "#0A84FF",
+            "Wallpaper Accent" to "WALLPAPER",
             "Deep Sapphire" to "#0044AA",
             "Ocean Cyan" to "#00B4D8",
             "Indigo Night" to "#3B38A0",
@@ -726,7 +735,7 @@ class LauncherSettingsActivity : AppCompatActivity() {
                 }
                 .show()
         }
-        addSliderRow(panel, "Status Bar Tint Intensity (%)", s.statusBarTintIntensity, 0, 100, palette) { v ->
+        addSliderRow(panel, "Status Bar Transparency / Intensity (%)", s.statusBarTintIntensity, 0, 100, palette) { v ->
             prefs.updateSettings { it.statusBarTintIntensity = v }
         }
 

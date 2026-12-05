@@ -2,6 +2,7 @@ package com.colornova.launcher.ui.views
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.text.Editable
@@ -23,6 +24,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.colornova.launcher.ColorNovaApp
+import com.colornova.launcher.R
 import com.colornova.launcher.engine.BlurHelper
 import com.colornova.launcher.engine.PaletteColors
 import com.colornova.launcher.engine.SpringPhysicsEngine
@@ -30,13 +32,18 @@ import com.colornova.launcher.model.AppInfo
 import com.colornova.launcher.model.DrawerLayoutMode
 import com.colornova.launcher.model.DrawerSearchPosition
 import com.colornova.launcher.model.DrawerTab
+import com.colornova.launcher.ui.settings.LauncherSettingsActivity
 import java.util.UUID
-import kotlin.math.abs
 
 class AppDrawerOverlay(context: Context) : FrameLayout(context) {
 
     private val mainColumn = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
+    }
+
+    private val searchPillRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
     }
 
     private val searchBar = EditText(context).apply {
@@ -64,7 +71,7 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
     private val contentFrame = FrameLayout(context)
     private val recyclerView = RecyclerView(context).apply {
         setHasFixedSize(true)
-        setItemViewCacheSize(28)
+        setItemViewCacheSize(32)
         overScrollMode = View.OVER_SCROLL_ALWAYS
     }
     private val horizontalPager = ViewPager2(context)
@@ -80,9 +87,11 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
     var onDrawerClosed: (() -> Unit)? = null
 
     private var activeTabId: String = TAB_ALL
+    private var showCategoriesMode: Boolean = false
     private var currentQuery: String = ""
     private var displayedApps: List<AppInfo> = emptyList()
     private var openProgress: Float = 0f
+    private var isDirty: Boolean = true
 
     // Properly tracked pull-to-close from top of RecyclerView
     private var rvTouchStartY = 0f
@@ -92,13 +101,13 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
     init {
         visibility = GONE
         val dp = resources.displayMetrics.density
-        mainColumn.setPadding((14 * dp).toInt(), (42 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt())
+        mainColumn.setPadding((14 * dp).toInt(), (42 * dp).toInt(), (14 * dp).toInt(), (20 * dp).toInt())
 
         tabsScroll.addView(tabsRow, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         contentFrame.addView(recyclerView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         contentFrame.addView(horizontalPager, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        contentFrame.addView(fastScroller, LayoutParams((24 * dp).toInt(), LayoutParams.MATCH_PARENT, Gravity.END))
+        contentFrame.addView(fastScroller, LayoutParams((22 * dp).toInt(), LayoutParams.MATCH_PARENT, Gravity.END))
 
         addView(mainColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -106,8 +115,11 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                currentQuery = s?.toString().orEmpty().trim()
-                refreshAppsList()
+                val nextQ = s?.toString().orEmpty().trim()
+                if (nextQ != currentQuery) {
+                    currentQuery = nextQ
+                    refreshAppsList()
+                }
             }
         })
 
@@ -144,11 +156,15 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
 
     fun isOpen(): Boolean = visibility == VISIBLE && openProgress > 0.2f
 
+    fun invalidateData() {
+        isDirty = true
+    }
+
     fun setDragProgress(progress: Float) {
         val p = progress.coerceIn(0f, 1f)
         if (visibility != VISIBLE && p > 0f) {
             visibility = VISIBLE
-            reloadData()
+            if (isDirty) reloadData()
             setLayerType(LAYER_TYPE_HARDWARE, null)
         }
         openProgress = p
@@ -166,9 +182,10 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
     fun openWithSpring(velocityPxPerSec: Float = 0f) {
         if (visibility != VISIBLE) {
             visibility = VISIBLE
-            reloadData()
+            if (isDirty) reloadData()
             translationY = resources.displayMetrics.heightPixels.toFloat()
             alpha = 0f
+            setLayerType(LAYER_TYPE_HARDWARE, null)
         }
         val settings = ColorNovaApp.instance.prefsStore.settings
         openProgress = 1f
@@ -181,9 +198,12 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
                 stiffness = settings.springStiffness,
                 dampingRatio = settings.springDamping.coerceAtLeast(0.84f),
                 startVelocity = velocityPxPerSec
-            )
+            ) {
+                setLayerType(LAYER_TYPE_NONE, null)
+            }
             SpringPhysicsEngine.springTo(this, DynamicAnimation.ALPHA, 1f, 520f, 0.95f)
         } else {
+            setLayerType(LAYER_TYPE_NONE, null)
             translationY = 0f
             alpha = 1f
         }
@@ -198,6 +218,7 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
         if (searchBar.text?.isNotEmpty() == true) {
             searchBar.setText("")
         }
+        setLayerType(LAYER_TYPE_HARDWARE, null)
         if (settings.enableParallelSpringAnimations) {
             SpringPhysicsEngine.springTo(
                 this,
@@ -207,63 +228,130 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
                 dampingRatio = 0.92f,
                 startVelocity = velocityPxPerSec
             ) {
+                setLayerType(LAYER_TYPE_NONE, null)
                 visibility = GONE
                 onDrawerClosed?.invoke()
             }
             SpringPhysicsEngine.springTo(this, DynamicAnimation.ALPHA, 0f, 560f, 0.95f)
         } else {
+            setLayerType(LAYER_TYPE_NONE, null)
             visibility = GONE
             onDrawerClosed?.invoke()
         }
     }
 
     fun reloadData() {
+        isDirty = false
         val prefs = ColorNovaApp.instance.prefsStore
         val settings = prefs.settings
         val palette = BlurHelper.resolvePalette(context, settings)
         val dp = resources.displayMetrics.density
 
-        val bgBase = if (palette.isDark) Color.rgb(12, 16, 24) else Color.rgb(240, 244, 250)
-        setBackgroundColor(Color.argb(settings.drawerBackgroundAlpha, Color.red(bgBase), Color.green(bgBase), Color.blue(bgBase)))
+        // Translucent tint over real blurred wallpaper (FLAG_BLUR_BEHIND)
+        val bgBase = if (palette.isDark) Color.rgb(16, 20, 30) else Color.rgb(242, 246, 252)
+        val alpha = if (settings.drawerBlur) {
+            settings.drawerBackgroundAlpha.coerceIn(30, 235)
+        } else {
+            245
+        }
+        setBackgroundColor(Color.argb(alpha, Color.red(bgBase), Color.green(bgBase), Color.blue(bgBase)))
 
         mainColumn.removeAllViews()
+
+        // Drag handle pill
         val handlePill = View(context).apply {
             background = BlurHelper.createGlassDrawable(
-                Color.argb(110, 255, 255, 255),
+                Color.argb(120, 255, 255, 255),
                 Color.TRANSPARENT,
                 3f * dp,
                 0
             )
             setOnClickListener { closeWithSpring() }
         }
-        mainColumn.addView(handlePill, LinearLayout.LayoutParams((42 * dp).toInt(), (4.5f * dp).toInt()).apply {
+        mainColumn.addView(handlePill, LinearLayout.LayoutParams((38 * dp).toInt(), (4f * dp).toInt()).apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            bottomMargin = (12 * dp).toInt()
+            bottomMargin = (10 * dp).toInt()
         })
 
-        searchBar.background = BlurHelper.createLiquidGlassCard(
-            palette.glassCard,
-            palette.glassCardBottom,
-            palette.glassStroke,
-            24f * dp
-        )
-        searchBar.setTextColor(palette.textPrimary)
-        searchBar.setHintTextColor(palette.textSecondary)
-        searchBar.setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+        // Top Bar: Centered [ All | Categories ] glass pill + right [⋮] menu button
+        val topHeader = FrameLayout(context)
+        val segmentedPill = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val pad = (3 * dp).toInt()
+            setPadding(pad, pad, pad, pad)
+            background = BlurHelper.createLiquidGlassCard(
+                palette.glassCard,
+                palette.glassCardBottom,
+                palette.glassStroke,
+                22f * dp
+            )
+        }
+        fun modeTab(label: String, isActive: Boolean, onTap: () -> Unit): TextView = TextView(context).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = if (isActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            setTextColor(if (isActive) palette.textPrimary else palette.textSecondary)
+            setPadding((16 * dp).toInt(), (6 * dp).toInt(), (16 * dp).toInt(), (6 * dp).toInt())
+            if (isActive) {
+                background = BlurHelper.createGlassDrawable(
+                    Color.argb(if (palette.isDark) 70 else 180, 255, 255, 255),
+                    Color.TRANSPARENT,
+                    18f * dp,
+                    0
+                )
+            }
+            setOnClickListener { onTap() }
+        }
+        segmentedPill.addView(modeTab("All", !showCategoriesMode) {
+            showCategoriesMode = false
+            activeTabId = TAB_ALL
+            reloadData()
+        })
+        if (settings.drawerTabsEnabled) {
+            segmentedPill.addView(modeTab("Categories", showCategoriesMode) {
+                showCategoriesMode = true
+                reloadData()
+            })
+        }
+        topHeader.addView(segmentedPill, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        ))
 
+        val overflowBtn = TextView(context).apply {
+            text = "⋮"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(palette.textPrimary)
+            gravity = Gravity.CENTER
+            background = BlurHelper.createGlassDrawable(palette.glassCard, palette.glassStroke, 18f * dp)
+            setOnClickListener { showDrawerOverflowMenu(palette) }
+        }
+        val ovSz = (34 * dp).toInt()
+        topHeader.addView(overflowBtn, FrameLayout.LayoutParams(ovSz, ovSz, Gravity.END or Gravity.CENTER_VERTICAL))
+
+        mainColumn.addView(topHeader, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = (12 * dp).toInt() })
+
+        // Build Bottom/Top Search Pill Row (Search Pill + Settings/Tune Circle Button)
+        buildSearchPillRow(palette)
         val searchLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            bottomMargin = (10 * dp).toInt()
-            topMargin = (6 * dp).toInt()
+            bottomMargin = (8 * dp).toInt()
+            topMargin = (8 * dp).toInt()
         }
 
         if (settings.drawerSearchPosition == DrawerSearchPosition.TOP) {
-            mainColumn.addView(searchBar, searchLp)
+            mainColumn.addView(searchPillRow, searchLp)
         }
 
-        if (settings.drawerTabsEnabled) {
+        if (settings.drawerTabsEnabled && showCategoriesMode) {
             rebuildTabs(palette)
             mainColumn.addView(tabsScroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -271,12 +359,12 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
             ).apply { bottomMargin = (10 * dp).toInt() })
         }
 
-        if (settings.drawerShowSuggestions && currentQuery.isEmpty()) {
+        if (settings.drawerShowSuggestions && currentQuery.isEmpty() && !showCategoriesMode) {
             rebuildSuggestions(palette)
             mainColumn.addView(suggestionsContainer, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (12 * dp).toInt() })
+            ).apply { bottomMargin = (8 * dp).toInt() })
         }
 
         mainColumn.addView(contentFrame, LinearLayout.LayoutParams(
@@ -286,10 +374,101 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
         ))
 
         if (settings.drawerSearchPosition == DrawerSearchPosition.BOTTOM) {
-            mainColumn.addView(searchBar, searchLp)
+            mainColumn.addView(searchPillRow, searchLp)
         }
 
         refreshAppsList()
+    }
+
+    private fun buildSearchPillRow(palette: PaletteColors) {
+        val dp = resources.displayMetrics.density
+        searchPillRow.removeAllViews()
+        (searchBar.parent as? ViewGroup)?.removeView(searchBar)
+
+        val pillBox = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = BlurHelper.createLiquidGlassCard(
+                palette.glassCard,
+                palette.glassCardBottom,
+                palette.glassStroke,
+                26f * dp
+            )
+            setPadding((14 * dp).toInt(), (9 * dp).toInt(), (14 * dp).toInt(), (9 * dp).toInt())
+        }
+        val searchIcon = ImageView(context).apply {
+            setImageResource(R.drawable.ic_search)
+            setColorFilter(palette.textSecondary)
+        }
+        val icSz = (18 * dp).toInt()
+        pillBox.addView(searchIcon, LinearLayout.LayoutParams(icSz, icSz).apply {
+            marginEnd = (10 * dp).toInt()
+        })
+
+        searchBar.setTextColor(palette.textPrimary)
+        searchBar.setHintTextColor(palette.textSecondary)
+        searchBar.setPadding(0, 0, 0, 0)
+        pillBox.addView(searchBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        searchPillRow.addView(pillBox, LinearLayout.LayoutParams(0, (46 * dp).toInt(), 1f).apply {
+            marginEnd = (10 * dp).toInt()
+        })
+
+        val settingsBtn = TextView(context).apply {
+            text = "⚙"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTextColor(palette.textPrimary)
+            gravity = Gravity.CENTER
+            background = BlurHelper.createLiquidGlassCard(
+                palette.glassCard,
+                palette.glassCardBottom,
+                palette.glassStroke,
+                23f * dp
+            )
+            setOnClickListener {
+                closeWithSpring()
+                context.startActivity(Intent(context, LauncherSettingsActivity::class.java))
+            }
+        }
+        val btnSz = (46 * dp).toInt()
+        searchPillRow.addView(settingsBtn, LinearLayout.LayoutParams(btnSz, btnSz))
+    }
+
+    private fun showDrawerOverflowMenu(palette: PaletteColors) {
+        val prefs = ColorNovaApp.instance.prefsStore
+        val opts = arrayOf(
+            "Layout: Vertical Grid / Paged / List",
+            "Grid Columns: ${prefs.settings.drawerCols}",
+            "Create Category Tab",
+            "Drawer & Blur Settings"
+        )
+        AlertDialog.Builder(context)
+            .setTitle("App Drawer")
+            .setItems(opts) { _, which ->
+                when (which) {
+                    0 -> {
+                        val modes = DrawerLayoutMode.entries
+                        val cur = modes.indexOf(prefs.settings.drawerLayout)
+                        val next = modes[(cur + 1) % modes.size]
+                        prefs.updateSettings { it.drawerLayout = next }
+                        reloadData()
+                    }
+                    1 -> {
+                        val nextCols = if (prefs.settings.drawerCols >= 6) 4 else prefs.settings.drawerCols + 1
+                        prefs.updateSettings { it.drawerCols = nextCols }
+                        reloadData()
+                    }
+                    2 -> {
+                        showCategoriesMode = true
+                        promptCreateTab(palette)
+                    }
+                    3 -> {
+                        closeWithSpring()
+                        context.startActivity(Intent(context, LauncherSettingsActivity::class.java))
+                    }
+                }
+            }
+            .show()
     }
 
     private fun rebuildTabs(palette: PaletteColors) {
@@ -403,36 +582,35 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
         val settings = ColorNovaApp.instance.prefsStore.settings
         val repo = ColorNovaApp.instance.appRepository
         suggestionsContainer.removeAllViews()
-        suggestionsContainer.background = BlurHelper.createLiquidGlassCard(
-            palette.glassCard,
-            palette.glassCardBottom,
-            palette.glassStroke,
-            22f * dp
-        )
-        suggestionsContainer.setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
-
-        val header = TextView(context).apply {
-            text = "Recent & Suggested"
-            setTextColor(palette.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        suggestionsContainer.addView(header, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = (6 * dp).toInt() })
+        suggestionsContainer.background = null
+        suggestionsContainer.setPadding((2 * dp).toInt(), (4 * dp).toInt(), (2 * dp).toInt(), (4 * dp).toInt())
 
         suggestionsRow.removeAllViews()
         val suggested = repo.getSuggestedApps(settings.drawerCols.coerceAtMost(5))
         for (app in suggested) {
             val icon = AppIconView(context).apply {
-                bind(app, repo.getDisplayLabel(app), settings, palette, showLabel = true, iconScale = 0.88f)
+                bind(app, repo.getDisplayLabel(app), settings, palette, showLabel = true, iconScale = 0.90f)
                 onIconClick = { onLaunchApp?.invoke(app, this) }
                 onIconLongClick = { onAppLongClick?.invoke(app, this) }
             }
-            suggestionsRow.addView(icon, LinearLayout.LayoutParams(0, (80 * dp).toInt(), 1f))
+            suggestionsRow.addView(icon, LinearLayout.LayoutParams(0, (82 * dp).toInt(), 1f))
         }
-        suggestionsContainer.addView(suggestionsRow)
+        suggestionsContainer.addView(suggestionsRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
+        val divider = View(context).apply {
+            setBackgroundColor(palette.dividerColor)
+        }
+        suggestionsContainer.addView(divider, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            1
+        ).apply {
+            topMargin = (8 * dp).toInt()
+            leftMargin = (6 * dp).toInt()
+            rightMargin = (6 * dp).toInt()
+        })
     }
 
     private fun refreshAppsList() {
@@ -489,9 +667,9 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
         fastScroller.visibility = VISIBLE
         fastScroller.removeAllViews()
         fastScroller.background = BlurHelper.createGlassDrawable(
-            Color.argb(45, 255, 255, 255),
+            Color.argb(24, 255, 255, 255),
             Color.TRANSPARENT,
-            12f * dp,
+            10f * dp,
             0
         )
         val repo = ColorNovaApp.instance.appRepository
