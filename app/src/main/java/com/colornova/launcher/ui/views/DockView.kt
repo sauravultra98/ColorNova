@@ -117,7 +117,7 @@ class DockView(context: Context) : FrameLayout(context) {
                     val children = entry.folderChildren.mapNotNull { repo.findByKey(it) }
                     val fv = FolderIconView(context).apply {
                         bind(folderModel, children, settings, palette, settings.dockShowLabels, settings.dockIconScale)
-                        onOpenFolder = { onOpenFolder?.invoke(folderModel) }
+                        onOpenFolder = { this@DockView.onOpenFolder?.invoke(folderModel) }
                         onFolderLongClick = { onEntryLongClick?.invoke(entry, this) }
                         onSwipeUp = { onSwipeUpEntry?.invoke(entry.swipeUpAction, entry.swipeUpAppKey) }
                     }

@@ -93,7 +93,7 @@ class DesktopPageGridView(context: Context) : FrameLayout(context) {
                             showLabel = settings.showDesktopLabels,
                             iconScale = settings.desktopIconScale
                         )
-                        onOpenFolder = { onOpenFolder?.invoke(item) }
+                        onOpenFolder = { this@DesktopPageGridView.onOpenFolder?.invoke(item) }
                         onDirectLaunchApp = { app, view -> onLaunchApp?.invoke(app, view) }
                         onFolderLongClick = { onItemLongClick?.invoke(item, this) }
                         onSwipeUp = { onSwipeUpItem?.invoke(item.swipeUpAction, item.swipeUpAppKey) }
