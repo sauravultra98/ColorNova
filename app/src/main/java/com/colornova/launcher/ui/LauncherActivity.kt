@@ -61,6 +61,7 @@ import com.colornova.launcher.ui.views.FluidCloudView
 import com.colornova.launcher.ui.views.FolderOverlayView
 import com.colornova.launcher.ui.views.IconPullDownOverlay
 import com.colornova.launcher.ui.views.PageIndicatorView
+import com.colornova.launcher.ui.views.RecentsRamOverlay
 import com.colornova.launcher.ui.views.SmartShelfView
 import com.colornova.launcher.ui.views.UniversalSearchOverlay
 import java.util.UUID
@@ -83,6 +84,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
     private lateinit var folderOverlay: FolderOverlayView
     private lateinit var iconPullDownOverlay: IconPullDownOverlay
     private lateinit var searchOverlay: UniversalSearchOverlay
+    private lateinit var recentsOverlay: RecentsRamOverlay
 
     private lateinit var widgetHostHelper: WidgetHostHelper
     private lateinit var wallpaperManager: WallpaperManager
@@ -129,25 +131,34 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
 
     private val prefsListener = {
         runOnUiThread {
-            reloadAllUi()
+            if (!isDestroyed && !isFinishing) {
+                reloadAllUi()
+            }
         }
     }
 
     private val appsChangedListener = {
         runOnUiThread {
-            reloadAllUi()
-            if (appDrawerOverlay.isOpen()) {
-                appDrawerOverlay.reloadData()
+            if (!isDestroyed && !isFinishing) {
+                reloadAllUi()
+                if (appDrawerOverlay.isOpen()) {
+                    appDrawerOverlay.reloadData()
+                }
             }
         }
     }
 
     private val notificationListener = {
         runOnUiThread {
-            val palette = BlurHelper.resolvePalette(this, ColorNovaApp.instance.prefsStore.settings)
-            fluidCloud.refresh(palette)
-            refreshDesktopAdapter()
-            dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, palette)
+            if (!isDestroyed && !isFinishing) {
+                val settings = ColorNovaApp.instance.prefsStore.settings
+                val palette = BlurHelper.resolvePalette(this, settings)
+                fluidCloud.refresh(palette)
+                dockView.bind(dockEntries, settings, palette)
+                if (!desktopPager.isInLayout) {
+                    refreshDesktopAdapter()
+                }
+            }
         }
     }
 
@@ -174,6 +185,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    recentsOverlay.visibility == View.VISIBLE -> recentsOverlay.hide()
                     searchOverlay.visibility == View.VISIBLE -> searchOverlay.hide()
                     iconPullDownOverlay.visibility == View.VISIBLE -> iconPullDownOverlay.hide()
                     folderOverlay.visibility == View.VISIBLE -> folderOverlay.hide()
@@ -227,13 +239,15 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         super.onNewIntent(intent)
         if (Intent.ACTION_MAIN == intent.action) {
             val wasHomeAlready =
-                searchOverlay.visibility != View.VISIBLE &&
+                recentsOverlay.visibility != View.VISIBLE &&
+                    searchOverlay.visibility != View.VISIBLE &&
                     folderOverlay.visibility != View.VISIBLE &&
                     iconPullDownOverlay.visibility != View.VISIBLE &&
                     !appDrawerOverlay.isOpen() &&
                     !editMode &&
                     isOnDefaultPage()
 
+            recentsOverlay.hide()
             searchOverlay.hide()
             folderOverlay.hide()
             iconPullDownOverlay.hide()
@@ -268,6 +282,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                 }
             }
             onOpenSearch = { openUniversalSearch() }
+            onOpenRecents = { openRecentsOverview() }
             onOpenSettings = { startActivity(Intent(this@LauncherActivity, LauncherSettingsActivity::class.java)) }
         }
 
@@ -397,6 +412,15 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
+
+        recentsOverlay = RecentsRamOverlay(this).apply {
+            onLaunchApp = { app, v -> launchApp(app, v) }
+            onDismissed = { applyOverlayDepthEffect(0f) }
+        }
+        rootFrame.addView(recentsOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
     }
 
     private fun buildEditModeToolbar(): LinearLayout {
@@ -473,7 +497,6 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         refreshDesktopAdapter()
         pageIndicator.configure(settings.desktopPagesCount, settings.pageIndicatorStyle, palette.accent)
         dockView.bind(dockEntries, settings, palette)
-        smartShelfView?.refresh(palette)
     }
 
     private fun rebuildSearchBars(settings: LauncherSettings, palette: PaletteColors) {
@@ -487,12 +510,16 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             val padH = (16 * dp).toInt()
-            val padV = (11 * dp).toInt()
+            val padV = (12 * dp).toInt()
             setPadding(padH, padV, padH, padV)
             background = when (settings.searchBarStyle) {
-                SearchBarStyle.LIQUID_GLASS -> BlurHelper.createGlassDrawable(palette.glassFill, palette.glassStroke, 24f * dp)
+                SearchBarStyle.LIQUID_GLASS -> BlurHelper.createLiquidGlassCard(
+                    palette.glassFill, palette.glassFillBottom, palette.glassStroke, 24f * dp
+                )
                 SearchBarStyle.PILL -> BlurHelper.createGlassDrawable(palette.glassCard, Color.TRANSPARENT, 24f * dp, 0)
-                SearchBarStyle.ROUNDED -> BlurHelper.createGlassDrawable(palette.glassCard, palette.glassStroke, 14f * dp)
+                SearchBarStyle.ROUNDED -> BlurHelper.createLiquidGlassCard(
+                    palette.glassCard, palette.glassCardBottom, palette.glassStroke, 16f * dp
+                )
                 SearchBarStyle.MINIMAL -> BlurHelper.createGlassDrawable(Color.TRANSPARENT, palette.glassStroke, 24f * dp, 2)
             }
             setOnClickListener { openUniversalSearch() }
@@ -650,6 +677,11 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         } else {
             Toast.makeText(this, "Enable Smart Shelf in ColorNova Settings", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    override fun openRecentsOverview() {
+        applyOverlayDepthEffect(0.9f)
+        recentsOverlay.show(currentPalette())
     }
 
     override fun enterEditHomeMode() = setEditMode(!editMode)
@@ -1396,7 +1428,8 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             if (appDrawerOverlay.isOpen() ||
                 folderOverlay.visibility == View.VISIBLE ||
                 searchOverlay.visibility == View.VISIBLE ||
-                iconPullDownOverlay.visibility == View.VISIBLE
+                iconPullDownOverlay.visibility == View.VISIBLE ||
+                recentsOverlay.visibility == View.VISIBLE
             ) {
                 return false
             }

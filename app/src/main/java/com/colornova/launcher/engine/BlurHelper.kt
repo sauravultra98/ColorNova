@@ -14,9 +14,13 @@ import com.colornova.launcher.model.ThemePalette
 
 data class PaletteColors(
     val accent: Int,
+    val accentSoft: Int,
     val glassFill: Int,
+    val glassFillBottom: Int,
     val glassCard: Int,
+    val glassCardBottom: Int,
     val glassStroke: Int,
+    val dividerColor: Int,
     val textPrimary: Int,
     val textSecondary: Int,
     val isDark: Boolean
@@ -46,39 +50,49 @@ object BlurHelper {
         }
 
         val accent = when (settings.themePalette) {
-            ThemePalette.COLOROS_AQUA -> Color.parseColor("#0091FF")
+            ThemePalette.COLOROS_AQUA -> Color.parseColor("#0A84FF")
             ThemePalette.DYNAMIC_MONET -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching { context.getColor(android.R.color.system_accent1_400) }
-                        .getOrDefault(Color.parseColor("#0091FF"))
+                        .getOrDefault(Color.parseColor("#0A84FF"))
                 } else {
-                    Color.parseColor("#0091FF")
+                    Color.parseColor("#0A84FF")
                 }
             }
-            ThemePalette.LIQUID_GLASS -> Color.parseColor("#5CD6FF")
+            ThemePalette.LIQUID_GLASS -> Color.parseColor("#47D1FF")
             ThemePalette.EMERALD -> Color.parseColor("#00C896")
-            ThemePalette.AMBER -> Color.parseColor("#FF9500")
-            ThemePalette.OBSIDIAN -> Color.parseColor("#A4B2C8")
+            ThemePalette.AMBER -> Color.parseColor("#FF9F0A")
+            ThemePalette.OBSIDIAN -> Color.parseColor("#9BA8BC")
         }
+
+        val accentSoft = Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent))
 
         return if (isDark) {
             PaletteColors(
                 accent = accent,
-                glassFill = Color.argb(175, 18, 23, 32),
-                glassCard = Color.argb(150, 28, 35, 48),
-                glassStroke = Color.argb(56, 255, 255, 255),
-                textPrimary = Color.parseColor("#F5F8FF"),
-                textSecondary = Color.parseColor("#AAB6C8"),
+                accentSoft = accentSoft,
+                glassFill = Color.argb(195, 22, 28, 40),
+                glassFillBottom = Color.argb(170, 12, 16, 24),
+                glassCard = Color.argb(165, 32, 40, 56),
+                glassCardBottom = Color.argb(145, 20, 26, 38),
+                glassStroke = Color.argb(64, 255, 255, 255),
+                dividerColor = Color.argb(26, 255, 255, 255),
+                textPrimary = Color.parseColor("#F6F8FC"),
+                textSecondary = Color.parseColor("#9AA7BD"),
                 isDark = true
             )
         } else {
             PaletteColors(
                 accent = accent,
-                glassFill = Color.argb(196, 242, 246, 252),
-                glassCard = Color.argb(178, 255, 255, 255),
-                glassStroke = Color.argb(120, 255, 255, 255),
-                textPrimary = Color.parseColor("#111722"),
-                textSecondary = Color.parseColor("#556175"),
+                accentSoft = accentSoft,
+                glassFill = Color.argb(214, 248, 250, 255),
+                glassFillBottom = Color.argb(192, 232, 238, 248),
+                glassCard = Color.argb(210, 255, 255, 255),
+                glassCardBottom = Color.argb(180, 240, 245, 252),
+                glassStroke = Color.argb(140, 255, 255, 255),
+                dividerColor = Color.argb(24, 15, 23, 42),
+                textPrimary = Color.parseColor("#0F172A"),
+                textSecondary = Color.parseColor("#5B677D"),
                 isDark = false
             )
         }
@@ -93,6 +107,21 @@ object BlurHelper {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = cornerRadiusPx
         setColor(fillColor)
-        setStroke(strokeWidthPx, strokeColor)
+        if (strokeWidthPx > 0) setStroke(strokeWidthPx, strokeColor)
+    }
+
+    fun createLiquidGlassCard(
+        topColor: Int,
+        bottomColor: Int,
+        strokeColor: Int,
+        cornerRadiusPx: Float,
+        strokeWidthPx: Int = 2
+    ): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(topColor, bottomColor)
+    ).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = cornerRadiusPx
+        if (strokeWidthPx > 0) setStroke(strokeWidthPx, strokeColor)
     }
 }

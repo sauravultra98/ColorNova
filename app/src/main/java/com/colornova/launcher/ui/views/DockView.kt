@@ -43,24 +43,40 @@ class DockView(context: Context) : FrameLayout(context) {
         val lp = dockCard.layoutParams as LayoutParams
         when (settings.dockStyle) {
             DockStyle.COLOROS_PILL -> {
-                lp.setMargins((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
-                dockCard.background = BlurHelper.createGlassDrawable(palette.glassFill, palette.glassStroke, 28f * dp)
+                lp.setMargins((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+                dockCard.background = BlurHelper.createLiquidGlassCard(
+                    palette.glassFill,
+                    palette.glassFillBottom,
+                    palette.glassStroke,
+                    30f * dp
+                )
             }
             DockStyle.FULL_GLASS -> {
                 lp.setMargins(0, 0, 0, 0)
-                dockCard.background = BlurHelper.createGlassDrawable(palette.glassFill, palette.glassStroke, 0f, 1)
+                dockCard.background = BlurHelper.createLiquidGlassCard(
+                    palette.glassFill,
+                    palette.glassFillBottom,
+                    palette.glassStroke,
+                    0f,
+                    1
+                )
             }
             DockStyle.CARD -> {
-                lp.setMargins((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
-                dockCard.background = BlurHelper.createGlassDrawable(palette.glassCard, palette.glassStroke, 20f * dp)
+                lp.setMargins((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+                dockCard.background = BlurHelper.createLiquidGlassCard(
+                    palette.glassCard,
+                    palette.glassCardBottom,
+                    palette.glassStroke,
+                    22f * dp
+                )
             }
             DockStyle.TRANSPARENT -> {
-                lp.setMargins((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
+                lp.setMargins((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
                 dockCard.background = null
             }
         }
         dockCard.layoutParams = lp
-        dockCard.setPadding((8 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+        dockCard.setPadding((10 * dp).toInt(), (7 * dp).toInt(), (10 * dp).toInt(), (7 * dp).toInt())
 
         pager.adapter = DockPagerAdapter(entries, settings, palette)
     }

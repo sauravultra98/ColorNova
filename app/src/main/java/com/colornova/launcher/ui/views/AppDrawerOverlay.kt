@@ -199,17 +199,36 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
         setBackgroundColor(Color.argb(settings.drawerBackgroundAlpha, Color.red(bgBase), Color.green(bgBase), Color.blue(bgBase)))
 
         mainColumn.removeAllViews()
-        searchBar.background = BlurHelper.createGlassDrawable(palette.glassCard, palette.glassStroke, 20f * dp)
+        val handlePill = View(context).apply {
+            background = BlurHelper.createGlassDrawable(
+                Color.argb(95, 255, 255, 255),
+                Color.TRANSPARENT,
+                3f * dp,
+                0
+            )
+            setOnClickListener { closeWithSpring() }
+        }
+        mainColumn.addView(handlePill, LinearLayout.LayoutParams((42 * dp).toInt(), (4.5f * dp).toInt()).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = (12 * dp).toInt()
+        })
+
+        searchBar.background = BlurHelper.createLiquidGlassCard(
+            palette.glassCard,
+            palette.glassCardBottom,
+            palette.glassStroke,
+            22f * dp
+        )
         searchBar.setTextColor(palette.textPrimary)
         searchBar.setHintTextColor(palette.textSecondary)
-        searchBar.setPadding((16 * dp).toInt(), (11 * dp).toInt(), (16 * dp).toInt(), (11 * dp).toInt())
+        searchBar.setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
 
         val searchLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            bottomMargin = (10 * dp).toInt()
-            topMargin = (6 * dp).toInt()
+            bottomMargin = (12 * dp).toInt()
+            topMargin = (4 * dp).toInt()
         }
 
         if (settings.drawerSearchPosition == DrawerSearchPosition.TOP) {

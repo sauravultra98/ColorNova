@@ -128,6 +128,11 @@ enum class GestureAction(val label: String) {
     LAUNCH_APP("Launch App")
 }
 
+enum class RecentsMode(val label: String) {
+    COLORNOVA_RAM_OVERVIEW("ColorNova Recents + RAM Monitor"),
+    SYSTEM_RECENTS_ONLY("System Recents Only")
+}
+
 data class AppInfo(
     val packageName: String,
     val activityName: String,
@@ -431,6 +436,10 @@ data class LauncherSettings(
     var badgeStyle: BadgeStyle = BadgeStyle.DYNAMIC_COUNT,
     var badgePosition: BadgePosition = BadgePosition.TOP_RIGHT,
 
+    // Recents & Memory
+    var recentsMode: RecentsMode = RecentsMode.COLORNOVA_RAM_OVERVIEW,
+    var showRamInRecents: Boolean = true,
+
     // Hidden & Custom overrides
     var hiddenApps: MutableSet<String> = mutableSetOf(),
     var customLabels: MutableMap<String, String> = mutableMapOf(),
@@ -506,6 +515,9 @@ data class LauncherSettings(
 
         put("badgeStyle", badgeStyle.name)
         put("badgePosition", badgePosition.name)
+
+        put("recentsMode", recentsMode.name)
+        put("showRamInRecents", showRamInRecents)
 
         put("hiddenApps", JSONArray(hiddenApps.toList()))
         put("customLabels", JSONObject(customLabels as Map<*, *>))
@@ -584,6 +596,9 @@ data class LauncherSettings(
 
             s.badgeStyle = safeEnum(obj.optString("badgeStyle"), s.badgeStyle)
             s.badgePosition = safeEnum(obj.optString("badgePosition"), s.badgePosition)
+
+            s.recentsMode = safeEnum(obj.optString("recentsMode"), s.recentsMode)
+            s.showRamInRecents = obj.optBoolean("showRamInRecents", s.showRamInRecents)
 
             obj.optJSONArray("hiddenApps")?.let { arr ->
                 for (i in 0 until arr.length()) {

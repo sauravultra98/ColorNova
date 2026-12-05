@@ -61,6 +61,7 @@ class FluidCloudView(context: Context) : FrameLayout(context) {
     private var expanded = false
     var onOpenAppPackage: ((String) -> Unit)? = null
     var onOpenSearch: (() -> Unit)? = null
+    var onOpenRecents: (() -> Unit)? = null
     var onOpenSettings: (() -> Unit)? = null
 
     init {
@@ -110,10 +111,11 @@ class FluidCloudView(context: Context) : FrameLayout(context) {
         visibility = if (settings.enableFluidCloud) VISIBLE else GONE
         if (!settings.enableFluidCloud) return
 
-        pillContainer.background = BlurHelper.createGlassDrawable(
-            fillColor = Color.argb(205, 16, 20, 28),
-            strokeColor = palette.glassStroke,
-            cornerRadiusPx = 22f * dp
+        pillContainer.background = BlurHelper.createLiquidGlassCard(
+            Color.argb(220, 22, 27, 38),
+            Color.argb(205, 12, 15, 22),
+            palette.glassStroke,
+            24f * dp
         )
         titleText.setTextColor(Color.WHITE)
         subtitleText.setTextColor(Color.parseColor("#B6C2D4"))
@@ -158,10 +160,13 @@ class FluidCloudView(context: Context) : FrameLayout(context) {
             subtitleText.visibility = if (expanded) VISIBLE else GONE
         }
 
-        addChip("Search", Color.argb(70, 255, 255, 255)) {
+        addChip("Search", Color.argb(65, 255, 255, 255)) {
             onOpenSearch?.invoke()
         }
-        addChip("Settings", Color.argb(70, 255, 255, 255)) {
+        addChip("Recents", Color.argb(65, 255, 255, 255)) {
+            onOpenRecents?.invoke()
+        }
+        addChip("Settings", Color.argb(65, 255, 255, 255)) {
             onOpenSettings?.invoke()
         }
         expandedActionsRow.visibility = if (expanded) VISIBLE else GONE

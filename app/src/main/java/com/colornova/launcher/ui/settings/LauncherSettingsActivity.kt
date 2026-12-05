@@ -5,15 +5,20 @@ import android.app.role.RoleManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,8 +26,12 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.colornova.launcher.BuildConfig
 import com.colornova.launcher.ColorNovaApp
+import com.colornova.launcher.R
 import com.colornova.launcher.engine.BlurHelper
+import com.colornova.launcher.engine.OtaReleaseInfo
+import com.colornova.launcher.engine.OtaUpdater
 import com.colornova.launcher.engine.PaletteColors
 import com.colornova.launcher.model.AppearanceMode
 import com.colornova.launcher.model.BadgePosition
@@ -34,21 +43,45 @@ import com.colornova.launcher.model.FolderStyle
 import com.colornova.launcher.model.FolderWindowStyle
 import com.colornova.launcher.model.GestureAction
 import com.colornova.launcher.model.IconShape
-import com.colornova.launcher.model.LauncherSettings
 import com.colornova.launcher.model.PageIndicatorStyle
 import com.colornova.launcher.model.PageTransition
+import com.colornova.launcher.model.RecentsMode
 import com.colornova.launcher.model.SearchBarPosition
 import com.colornova.launcher.model.SearchBarStyle
 import com.colornova.launcher.model.ThemePalette
 import com.colornova.launcher.model.WallpaperScrollMode
 import com.colornova.launcher.service.LauncherAccessibilityService
 import com.colornova.launcher.service.LauncherNotificationListener
+import java.util.Locale
 import kotlin.math.roundToInt
 
 class LauncherSettingsActivity : AppCompatActivity() {
 
-    private lateinit var rootScroll: ScrollView
-    private lateinit var contentColumn: LinearLayout
+    private enum class SettingsTab(val title: String) {
+        SETUP_OTA("Setup & OTA"),
+        COLOROS_17("ColorOS 17"),
+        HOME_DOCK("Home & Dock"),
+        DRAWER_FOLDERS("Drawer & Folders"),
+        LOOK_BADGES("Look & Badges"),
+        GESTURES_RAM("Gestures & RAM"),
+        BACKUP("Backup")
+    }
+
+    private lateinit var rootContainer: LinearLayout
+    private lateinit var headerSlot: LinearLayout
+    private lateinit var tabBarScroll: HorizontalScrollView
+    private lateinit var tabBarRow: LinearLayout
+    private lateinit var contentScroll: ScrollView
+    private lateinit var tabContentColumn: LinearLayout
+
+    private var activeTab: SettingsTab = SettingsTab.SETUP_OTA
+
+    private var latestOtaInfo: OtaReleaseInfo? = null
+    private var otaStatusMessage: String = "Tap to check GitHub Releases for updates"
+    private var otaChecking: Boolean = false
+    private var otaDownloading: Boolean = false
+    private var otaProgressPct: Int = 0
+    private var otaProgressLabel: String = ""
 
     private val exportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -94,27 +127,125 @@ class LauncherSettingsActivity : AppCompatActivity() {
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
 
-        rootScroll = ScrollView(this)
-        contentColumn = LinearLayout(this).apply {
+        rootContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        rootScroll.addView(contentColumn)
-        setContentView(rootScroll)
+        headerSlot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        tabBarScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        tabBarRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tabBarScroll.addView(tabBarRow)
 
-        ViewCompat.setOnApplyWindowInsetsListener(rootScroll) { _, insets ->
+        contentScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+        }
+        tabContentColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        contentScroll.addView(tabContentColumn)
+
+        rootContainer.addView(headerSlot, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        rootContainer.addView(tabBarScroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        rootContainer.addView(contentScroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        ))
+
+        setContentView(rootContainer)
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
             val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val dp = resources.displayMetrics.density
-            val p = (16 * dp).toInt()
-            contentColumn.setPadding(p, sys.top + p, p, sys.bottom + p)
+            val hPad = (16 * dp).toInt()
+            rootContainer.setPadding(0, sys.top + (10 * dp).toInt(), 0, sys.bottom)
+            headerSlot.setPadding(hPad, 0, hPad, (10 * dp).toInt())
+            tabBarRow.setPadding(hPad, (4 * dp).toInt(), hPad, (10 * dp).toInt())
+            tabContentColumn.setPadding(hPad, (4 * dp).toInt(), hPad, (24 * dp).toInt())
             insets
         }
 
         rebuildUi()
+        triggerOtaCheck(silent = true)
     }
 
     override fun onResume() {
         super.onResume()
         rebuildUi()
+    }
+
+    private fun triggerOtaCheck(silent: Boolean) {
+        if (otaChecking || otaDownloading) return
+        otaChecking = true
+        otaStatusMessage = "Checking GitHub Releases…"
+        if (!silent) rebuildUi()
+
+        OtaUpdater.checkForUpdate(
+            onSuccess = { info ->
+                otaChecking = false
+                latestOtaInfo = info
+                otaStatusMessage = if (info.isUpdateAvailable) {
+                    "Update available: v${info.versionName}"
+                } else {
+                    "Up to date (v${BuildConfig.VERSION_NAME})"
+                }
+                rebuildUi()
+            },
+            onError = { err ->
+                otaChecking = false
+                otaStatusMessage = if (silent) "Current: v${BuildConfig.VERSION_NAME} • Tap to check OTA" else "Check failed: $err"
+                rebuildUi()
+            }
+        )
+    }
+
+    private fun startOtaDownload(info: OtaReleaseInfo) {
+        if (otaDownloading) return
+        otaDownloading = true
+        otaProgressPct = 0
+        otaProgressLabel = "Starting download…"
+        rebuildUi()
+
+        OtaUpdater.downloadAndInstall(
+            context = this,
+            release = info,
+            onProgress = { downloaded, total ->
+                val pct = if (total > 0) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
+                otaProgressPct = pct
+                val dlMb = downloaded / (1024.0 * 1024.0)
+                val totMb = if (total > 0) total / (1024.0 * 1024.0) else 0.0
+                otaProgressLabel = if (total > 0) {
+                    String.format(Locale.getDefault(), "Downloading %.1f / %.1f MB (%d%%)", dlMb, totMb, pct)
+                } else {
+                    String.format(Locale.getDefault(), "Downloading %.1f MB…", dlMb)
+                }
+                rebuildUi()
+            },
+            onReadyToInstall = {
+                otaDownloading = false
+                otaProgressPct = 100
+                otaProgressLabel = "Launching installer…"
+                rebuildUi()
+            },
+            onError = { err ->
+                otaDownloading = false
+                otaProgressLabel = ""
+                Toast.makeText(this, "OTA download failed: $err", Toast.LENGTH_LONG).show()
+                rebuildUi()
+            }
+        )
     }
 
     private fun rebuildUi() {
@@ -123,285 +254,461 @@ class LauncherSettingsActivity : AppCompatActivity() {
         val palette = BlurHelper.resolvePalette(this, s)
         val dp = resources.displayMetrics.density
 
-        rootScroll.setBackgroundColor(if (palette.isDark) Color.parseColor("#0B0F17") else Color.parseColor("#EEF2F9"))
-        contentColumn.removeAllViews()
+        rootContainer.setBackgroundColor(if (palette.isDark) Color.parseColor("#0A0E16") else Color.parseColor("#EDF2F9"))
 
-        // Title Header
-        contentColumn.addView(TextView(this).apply {
+        // Top Compact Hero Strip
+        headerSlot.removeAllViews()
+        val heroRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val appIcon = ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) }
+        val iconSz = (42 * dp).toInt()
+        heroRow.addView(appIcon, LinearLayout.LayoutParams(iconSz, iconSz).apply { marginEnd = (12 * dp).toInt() })
+
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleCol.addView(TextView(this).apply {
             text = "ColorNova Settings"
             setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             typeface = Typeface.DEFAULT_BOLD
         })
-        contentColumn.addView(TextView(this).apply {
-            text = "ColorOS 17 Luminous Physics × Nova Power Customization"
+        titleCol.addView(TextView(this).apply {
+            text = "v${BuildConfig.VERSION_NAME} • ColorOS 17 × Nova"
             setTextColor(palette.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = (18 * dp).toInt() })
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        })
+        heroRow.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        // 1. System Integration
-        addSection("System & ColorOS 17 Setup", palette) { card ->
-            val isDefault = isDefaultLauncher()
-            addActionRow(
-                card,
-                "Default Home Launcher",
-                if (isDefault) "Active — ColorNova is your Home app" else "Tap to set ColorNova as default Home",
-                palette
-            ) { promptDefaultLauncher() }
-
-            val accEnabled = LauncherAccessibilityService.isEnabled(this)
-            addActionRow(
-                card,
-                "Gesture Actions Service",
-                if (accEnabled) "Enabled (Lock Screen, Notifications, Recents)" else "Tap to enable Accessibility service",
-                palette
-            ) {
-                runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        val ota = latestOtaInfo
+        if (ota != null && ota.isUpdateAvailable) {
+            val badge = TextView(this).apply {
+                text = "Update v${ota.versionName}"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding((10 * dp).toInt(), (5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 14f * dp
+                    setColor(palette.accent)
+                }
+                setOnClickListener {
+                    activeTab = SettingsTab.SETUP_OTA
+                    rebuildUi()
+                    showOtaDialog(ota)
+                }
             }
-
-            val notifEnabled = LauncherNotificationListener.isEnabled(this)
-            addActionRow(
-                card,
-                "Badges & Fluid Cloud Listener",
-                if (notifEnabled) "Enabled — Live notification badges & Fluid Cloud active" else "Tap to grant Notification Access",
-                palette
-            ) {
-                runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-            }
+            heroRow.addView(badge)
         }
+        headerSlot.addView(heroRow)
 
-        // 2. ColorOS 17 Animations & Experience
-        addSection("ColorOS 17 Animations & Luminous UI", palette) { card ->
-            addToggleRow(card, "Parallel Interruptible Springs", "Physics-based app, drawer, folder & edit animations", s.enableParallelSpringAnimations, palette) { v ->
-                prefs.updateSettings { it.enableParallelSpringAnimations = v }
-            }
-            addSliderRow(card, "Spring Stiffness", s.springStiffness.toInt(), 150, 900, palette) { v ->
-                prefs.updateSettings { it.springStiffness = v.toFloat() }
-            }
-            addSliderRow(card, "Spring Damping (%)", (s.springDamping * 100).roundToInt(), 50, 100, palette) { v ->
-                prefs.updateSettings { it.springDamping = v / 100f }
-            }
-            addToggleRow(card, "Luminous RenderEffect Blur", "Real-time frosted backdrop blur (Android 12–17)", s.enableLuminousBlur, palette) { v ->
-                prefs.updateSettings { it.enableLuminousBlur = v }
-            }
-            addSliderRow(card, "Backdrop Blur Radius", s.blurRadius.toInt(), 8, 90, palette) { v ->
-                prefs.updateSettings { it.blurRadius = v.toFloat() }
-            }
-            addToggleRow(card, "Wallpaper Depth Zoom", "Subtle zoom-out when opening drawer, folder, or search", s.enableWallpaperZoom, palette) { v ->
-                prefs.updateSettings { it.enableWallpaperZoom = v }
-            }
-            addToggleRow(card, "Fluid Cloud Live Pill", "Top dynamic capsule for media, alerts & battery", s.enableFluidCloud, palette) { v ->
-                prefs.updateSettings { it.enableFluidCloud = v }
-            }
-            addToggleRow(card, "Smart Shelf (-1 Page)", "Swipe right on home for Flux clock, telemetry & notes", s.enableSmartShelf, palette) { v ->
-                prefs.updateSettings { it.enableSmartShelf = v }
-            }
-            addToggleRow(card, "Edge Icon Pull-Down", "Swipe down lower outer edges for one-handed reach", s.enableIconPullDown, palette) { v ->
-                prefs.updateSettings { it.enableIconPullDown = v }
-            }
-        }
-
-        // 3. Desktop & Grid (Nova)
-        addSection("Home Screen & Grid (Nova)", palette) { card ->
-            addSliderRow(card, "Desktop Columns", s.desktopCols, 3, 10, palette) { v ->
-                prefs.updateSettings { it.desktopCols = v }
-            }
-            addSliderRow(card, "Desktop Rows", s.desktopRows, 4, 12, palette) { v ->
-                prefs.updateSettings { it.desktopRows = v }
-            }
-            addSliderRow(card, "Desktop Padding (dp)", s.desktopPaddingDp, 0, 28, palette) { v ->
-                prefs.updateSettings { it.desktopPaddingDp = v }
-            }
-            addSliderRow(card, "Icon Size (%)", (s.desktopIconScale * 100).roundToInt(), 70, 140, palette) { v ->
-                prefs.updateSettings { it.desktopIconScale = v / 100f }
-            }
-            addEnumRow(card, "Scroll Transition Effect", s.pageTransition.label, PageTransition.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.pageTransition = chosen }
-                rebuildUi()
-            }
-            addEnumRow(card, "Page Indicator Style", s.pageIndicatorStyle.label, PageIndicatorStyle.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.pageIndicatorStyle = chosen }
-                rebuildUi()
-            }
-            addEnumRow(card, "Wallpaper Scrolling", s.wallpaperScrollMode.label, WallpaperScrollMode.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.wallpaperScrollMode = chosen }
-                rebuildUi()
-            }
-            addToggleRow(card, "Show Desktop Labels", "Display app & folder names on home pages", s.showDesktopLabels, palette) { v ->
-                prefs.updateSettings { it.showDesktopLabels = v }
-            }
-            addToggleRow(card, "Lock Desktop", "Prevent accidental layout modifications", s.lockDesktop, palette) { v ->
-                prefs.updateSettings { it.lockDesktop = v }
-            }
-        }
-
-        // 4. Dock & Search Bar
-        addSection("Dock & Search Bar", palette) { card ->
-            addToggleRow(card, "Enable Dock", "Show bottom shortcut dock across home pages", s.dockEnabled, palette) { v ->
-                prefs.updateSettings { it.dockEnabled = v }
-            }
-            addSliderRow(card, "Dock Pages", s.dockPages, 1, 5, palette) { v ->
-                prefs.updateSettings { it.dockPages = v }
-            }
-            addSliderRow(card, "Dock Icons per Page", s.dockCols, 3, 8, palette) { v ->
-                prefs.updateSettings { it.dockCols = v }
-            }
-            addEnumRow(card, "Dock Style", s.dockStyle.label, DockStyle.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.dockStyle = chosen }
-                rebuildUi()
-            }
-            addToggleRow(card, "Dock Icon Labels", "Show app names below dock icons", s.dockShowLabels, palette) { v ->
-                prefs.updateSettings { it.dockShowLabels = v }
-            }
-            addEnumRow(card, "Search Bar Position", s.searchBarPosition.label, SearchBarPosition.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.searchBarPosition = chosen }
-                rebuildUi()
-            }
-            addEnumRow(card, "Search Bar Style", s.searchBarStyle.label, SearchBarStyle.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.searchBarStyle = chosen }
-                rebuildUi()
-            }
-        }
-
-        // 5. App Drawer (Nova)
-        addSection("App Drawer (Nova)", palette) { card ->
-            addEnumRow(card, "Drawer Layout", s.drawerLayout.label, DrawerLayoutMode.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.drawerLayout = chosen }
-                rebuildUi()
-            }
-            addSliderRow(card, "Drawer Columns", s.drawerCols, 3, 8, palette) { v ->
-                prefs.updateSettings { it.drawerCols = v }
-            }
-            addEnumRow(card, "Drawer Search Position", s.drawerSearchPosition.label, DrawerSearchPosition.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.drawerSearchPosition = chosen }
-                rebuildUi()
-            }
-            addSliderRow(card, "Background Opacity", s.drawerBackgroundAlpha, 80, 255, palette) { v ->
-                prefs.updateSettings { it.drawerBackgroundAlpha = v }
-            }
-            addToggleRow(card, "Suggested Apps Row", "Frequently used apps row at top of drawer", s.drawerShowSuggestions, palette) { v ->
-                prefs.updateSettings { it.drawerShowSuggestions = v }
-            }
-            addToggleRow(card, "Custom Drawer Tabs", "Filter apps into custom category tabs", s.drawerTabsEnabled, palette) { v ->
-                prefs.updateSettings { it.drawerTabsEnabled = v }
-            }
-            addToggleRow(card, "A–Z Fast Scroller", "Quick jump alphabet bar on right edge", s.drawerFastScroll, palette) { v ->
-                prefs.updateSettings { it.drawerFastScroll = v }
-            }
-            addActionRow(card, "Hidden Apps (${s.hiddenApps.size})", "Tap to unhide or hide apps from drawer", palette) {
-                promptManageHiddenApps()
-            }
-        }
-
-        // 6. Folders
-        addSection("Folders (ColorOS Large + Nova)", palette) { card ->
-            addEnumRow(card, "Default Folder Style", s.defaultFolderStyle.label, FolderStyle.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.defaultFolderStyle = chosen }
-                rebuildUi()
-            }
-            addEnumRow(card, "Folder Window Style", s.folderWindowStyle.label, FolderWindowStyle.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.folderWindowStyle = chosen }
-                rebuildUi()
-            }
-            addSliderRow(card, "Expanded Folder Columns", s.folderGridCols, 2, 5, palette) { v ->
-                prefs.updateSettings { it.folderGridCols = v }
-            }
-        }
-
-        // 7. Look & Feel / Icon Packs
-        addSection("Look & Feel • Icon Packs", palette) { card ->
-            val currentPackLabel = if (s.iconPackPackage.isNullOrBlank()) {
-                "System Icons"
-            } else {
-                ColorNovaApp.instance.iconPackManager.getInstalledIconPacks()
-                    .firstOrNull { it.packageName == s.iconPackPackage }?.label ?: s.iconPackPackage!!
-            }
-            addActionRow(card, "Icon Pack", currentPackLabel, palette) { promptIconPackPicker() }
-            addEnumRow(card, "Adaptive Icon Shape", s.iconShape.label, IconShape.entries, { it.label }, palette) { chosen ->
-                ColorNovaApp.instance.iconPackManager.clearCache()
-                prefs.updateSettings { it.iconShape = chosen }
-                rebuildUi()
-            }
-            addEnumRow(card, "Theme Palette", s.themePalette.label, ThemePalette.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.themePalette = chosen }
-                rebuildUi()
-            }
-            addEnumRow(card, "Appearance Mode", s.appearanceMode.label, AppearanceMode.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.appearanceMode = chosen }
-                rebuildUi()
-            }
-            addToggleRow(card, "Single-Line App Labels", "Truncate long names cleanly to 1 line", s.iconLabelSingleLine, palette) { v ->
-                prefs.updateSettings { it.iconLabelSingleLine = v }
-            }
-            addToggleRow(card, "Label Drop Shadow", "Improve icon label readability on bright wallpapers", s.iconLabelShadow, palette) { v ->
-                prefs.updateSettings { it.iconLabelShadow = v }
-            }
-        }
-
-        // 8. Gestures & Inputs
-        addSection("Gestures & Inputs", palette) { card ->
-            addGestureRow(card, "Double Tap", s.doubleTapAction, palette) { a, k ->
-                prefs.updateSettings { it.doubleTapAction = a; it.doubleTapAppKey = k }
-            }
-            addGestureRow(card, "Swipe Up (Desktop)", s.swipeUpDesktopAction, palette) { a, k ->
-                prefs.updateSettings { it.swipeUpDesktopAction = a; it.swipeUpDesktopAppKey = k }
-            }
-            addGestureRow(card, "Swipe Down (Desktop)", s.swipeDownDesktopAction, palette) { a, k ->
-                prefs.updateSettings { it.swipeDownDesktopAction = a; it.swipeDownDesktopAppKey = k }
-            }
-            addGestureRow(card, "Two-Finger Swipe Up", s.twoFingerSwipeUpAction, palette) { a, k ->
-                prefs.updateSettings { it.twoFingerSwipeUpAction = a; it.twoFingerSwipeUpAppKey = k }
-            }
-            addGestureRow(card, "Two-Finger Swipe Down", s.twoFingerSwipeDownAction, palette) { a, k ->
-                prefs.updateSettings { it.twoFingerSwipeDownAction = a; it.twoFingerSwipeDownAppKey = k }
-            }
-            addGestureRow(card, "Pinch In", s.pinchInAction, palette) { a, _ ->
-                prefs.updateSettings { it.pinchInAction = a }
-            }
-            addGestureRow(card, "Pinch Out", s.pinchOutAction, palette) { a, _ ->
-                prefs.updateSettings { it.pinchOutAction = a }
-            }
-            addGestureRow(card, "Home Button (on Default Page)", s.homeButtonAction, palette) { a, _ ->
-                prefs.updateSettings { it.homeButtonAction = a }
-            }
-        }
-
-        // 9. Notification Badges
-        addSection("Notification Badges", palette) { card ->
-            addEnumRow(card, "Badge Style", s.badgeStyle.label, BadgeStyle.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.badgeStyle = chosen }
-                rebuildUi()
-            }
-            addEnumRow(card, "Badge Corner", s.badgePosition.label, BadgePosition.entries, { it.label }, palette) { chosen ->
-                prefs.updateSettings { it.badgePosition = chosen }
-                rebuildUi()
-            }
-        }
-
-        // 10. Backup & Restore
-        addSection("Backup & Restore", palette) { card ->
-            addActionRow(card, "Export Launcher Backup (.json)", "Save all home screens, folders, dock & settings", palette) {
-                exportLauncher.launch("ColorNova-backup.json")
-            }
-            addActionRow(card, "Restore Launcher Backup (.json)", "Import previously saved ColorNova layout & settings", palette) {
-                importLauncher.launch(arrayOf("application/json", "*/*"))
-            }
-            addActionRow(card, "Reset Home Layout to Default", "Repopulate default ColorOS Large Folder & Dock", palette) {
-                AlertDialog.Builder(this)
-                    .setTitle("Reset Home Layout?")
-                    .setMessage("Your desktop pages and dock will be restored to defaults.")
-                    .setPositiveButton("Reset") { _, _ ->
-                        prefs.resetLayoutToDefault()
-                        ColorNovaApp.instance.appRepository.reloadApps()
-                        Toast.makeText(this, "Home layout reset", Toast.LENGTH_SHORT).show()
+        // Floating Pill Tabs
+        tabBarRow.removeAllViews()
+        for (tab in SettingsTab.entries) {
+            val selected = tab == activeTab
+            val chip = TextView(this).apply {
+                text = tab.title
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setTextColor(if (selected) Color.WHITE else palette.textSecondary)
+                setPadding((16 * dp).toInt(), (9 * dp).toInt(), (16 * dp).toInt(), (9 * dp).toInt())
+                background = if (selected) {
+                    GradientDrawable().apply {
+                        cornerRadius = 18f * dp
+                        setColor(palette.accent)
                     }
-                    .setNegativeButton("Cancel", null)
+                } else {
+                    BlurHelper.createLiquidGlassCard(
+                        palette.glassCard,
+                        palette.glassCardBottom,
+                        palette.glassStroke,
+                        18f * dp
+                    )
+                }
+                setOnClickListener {
+                    activeTab = tab
+                    contentScroll.scrollTo(0, 0)
+                    rebuildUi()
+                }
+            }
+            tabBarRow.addView(chip, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = (8 * dp).toInt() })
+        }
+
+        // Selected Tab Panel (Clean unified glass surface per tab)
+        tabContentColumn.removeAllViews()
+        val panel = createTabPanel(palette)
+        when (activeTab) {
+            SettingsTab.SETUP_OTA -> buildSetupAndOtaTab(panel, palette)
+            SettingsTab.COLOROS_17 -> buildColorOs17Tab(panel, palette)
+            SettingsTab.HOME_DOCK -> buildHomeAndDockTab(panel, palette)
+            SettingsTab.DRAWER_FOLDERS -> buildDrawerAndFoldersTab(panel, palette)
+            SettingsTab.LOOK_BADGES -> buildLookAndBadgesTab(panel, palette)
+            SettingsTab.GESTURES_RAM -> buildGesturesAndRamTab(panel, palette)
+            SettingsTab.BACKUP -> buildBackupTab(panel, palette)
+        }
+        tabContentColumn.addView(panel)
+    }
+
+    private fun createTabPanel(palette: PaletteColors): LinearLayout {
+        val dp = resources.displayMetrics.density
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = BlurHelper.createLiquidGlassCard(
+                palette.glassCard,
+                palette.glassCardBottom,
+                palette.glassStroke,
+                24f * dp
+            )
+            val p = (16 * dp).toInt()
+            setPadding(p, (8 * dp).toInt(), p, (8 * dp).toInt())
+        }
+    }
+
+    private fun buildSetupAndOtaTab(panel: LinearLayout, palette: PaletteColors) {
+        val dp = resources.displayMetrics.density
+        val isDefault = isDefaultLauncher()
+        addActionRow(
+            panel,
+            "Default Home Launcher",
+            if (isDefault) "Active — ColorNova is your Home app" else "Tap to set ColorNova as default Home",
+            palette
+        ) { promptDefaultLauncher() }
+
+        val accEnabled = LauncherAccessibilityService.isEnabled(this)
+        addActionRow(
+            panel,
+            "Gesture Actions Service",
+            if (accEnabled) "Enabled (Lock Screen, Notifications, Recents)" else "Tap to enable Accessibility service",
+            palette
+        ) { runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+
+        val notifEnabled = LauncherNotificationListener.isEnabled(this)
+        addActionRow(
+            panel,
+            "Badges & Fluid Cloud Listener",
+            if (notifEnabled) "Enabled — Live badges & Fluid Cloud active" else "Tap to grant Notification Access",
+            palette
+        ) { runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } }
+
+        addGroupLabel(panel, "OTA SOFTWARE UPDATE", palette)
+        val ota = latestOtaInfo
+        val otaTitle = if (ota != null && ota.isUpdateAvailable) {
+            "Update Available: v${ota.versionName}"
+        } else {
+            "Check for Updates (v${BuildConfig.VERSION_NAME})"
+        }
+        addActionRow(panel, otaTitle, otaStatusMessage, palette) {
+            if (ota != null && ota.isUpdateAvailable) showOtaDialog(ota) else triggerOtaCheck(silent = false)
+        }
+
+        if (otaDownloading) {
+            val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = otaProgressPct
+                progressTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            }
+            panel.addView(bar, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (6 * dp).toInt()
+            ).apply { topMargin = (4 * dp).toInt(); bottomMargin = (4 * dp).toInt() })
+            panel.addView(TextView(this).apply {
+                text = otaProgressLabel
+                setTextColor(palette.accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            })
+        } else if (ota != null && ota.isUpdateAvailable) {
+            val btn = TextView(this).apply {
+                text = "Download & Install v${ota.versionName}"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 16f * dp
+                    setColor(palette.accent)
+                }
+                setOnClickListener { showOtaDialog(ota) }
+            }
+            panel.addView(btn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (6 * dp).toInt(); bottomMargin = (8 * dp).toInt() })
+        }
+
+        ColorNovaApp.instance.readLastCrashLog()?.let { crashText ->
+            addGroupLabel(panel, "DIAGNOSTICS", palette)
+            addActionRow(panel, "Previous Crash Recorded", "Tap to inspect or clear stacktrace", palette) {
+                AlertDialog.Builder(this)
+                    .setTitle("Last Crash Log")
+                    .setMessage(crashText.take(2500))
+                    .setPositiveButton("Clear") { _, _ ->
+                        ColorNovaApp.instance.clearLastCrashLog()
+                        rebuildUi()
+                    }
+                    .setNegativeButton("Close", null)
                     .show()
             }
         }
+    }
+
+    private fun buildColorOs17Tab(panel: LinearLayout, palette: PaletteColors) {
+        val prefs = ColorNovaApp.instance.prefsStore
+        val s = prefs.settings
+        addToggleRow(panel, "Parallel Interruptible Springs", "Physics-based app, drawer, folder & edit animations", s.enableParallelSpringAnimations, palette) { v ->
+            prefs.updateSettings { it.enableParallelSpringAnimations = v }
+        }
+        addSliderRow(panel, "Spring Stiffness", s.springStiffness.toInt(), 150, 900, palette) { v ->
+            prefs.updateSettings { it.springStiffness = v.toFloat() }
+        }
+        addSliderRow(panel, "Spring Damping (%)", (s.springDamping * 100).roundToInt(), 50, 100, palette) { v ->
+            prefs.updateSettings { it.springDamping = v / 100f }
+        }
+        addToggleRow(panel, "Luminous RenderEffect Blur", "Real-time frosted backdrop blur (Android 12–17)", s.enableLuminousBlur, palette) { v ->
+            prefs.updateSettings { it.enableLuminousBlur = v }
+        }
+        addSliderRow(panel, "Backdrop Blur Radius", s.blurRadius.toInt(), 8, 90, palette) { v ->
+            prefs.updateSettings { it.blurRadius = v.toFloat() }
+        }
+        addToggleRow(panel, "Wallpaper Depth Zoom", "Subtle zoom-out when opening drawer, folder, or search", s.enableWallpaperZoom, palette) { v ->
+            prefs.updateSettings { it.enableWallpaperZoom = v }
+        }
+        addToggleRow(panel, "Fluid Cloud Live Pill", "Top dynamic capsule for media, alerts & battery", s.enableFluidCloud, palette) { v ->
+            prefs.updateSettings { it.enableFluidCloud = v }
+        }
+        addToggleRow(panel, "Smart Shelf (-1 Page)", "Swipe right on home for Flux clock, telemetry & notes", s.enableSmartShelf, palette) { v ->
+            prefs.updateSettings { it.enableSmartShelf = v }
+        }
+        addToggleRow(panel, "Edge Icon Pull-Down", "Swipe down lower outer edges for one-handed reach", s.enableIconPullDown, palette) { v ->
+            prefs.updateSettings { it.enableIconPullDown = v }
+        }
+    }
+
+    private fun buildHomeAndDockTab(panel: LinearLayout, palette: PaletteColors) {
+        val prefs = ColorNovaApp.instance.prefsStore
+        val s = prefs.settings
+        addSliderRow(panel, "Desktop Columns", s.desktopCols, 3, 10, palette) { v ->
+            prefs.updateSettings { it.desktopCols = v }
+        }
+        addSliderRow(panel, "Desktop Rows", s.desktopRows, 4, 12, palette) { v ->
+            prefs.updateSettings { it.desktopRows = v }
+        }
+        addSliderRow(panel, "Desktop Padding (dp)", s.desktopPaddingDp, 0, 28, palette) { v ->
+            prefs.updateSettings { it.desktopPaddingDp = v }
+        }
+        addSliderRow(panel, "Icon Size (%)", (s.desktopIconScale * 100).roundToInt(), 70, 140, palette) { v ->
+            prefs.updateSettings { it.desktopIconScale = v / 100f }
+        }
+        addEnumRow(panel, "Scroll Transition Effect", s.pageTransition.label, PageTransition.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.pageTransition = chosen }
+            rebuildUi()
+        }
+        addEnumRow(panel, "Page Indicator Style", s.pageIndicatorStyle.label, PageIndicatorStyle.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.pageIndicatorStyle = chosen }
+            rebuildUi()
+        }
+        addEnumRow(panel, "Wallpaper Scrolling", s.wallpaperScrollMode.label, WallpaperScrollMode.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.wallpaperScrollMode = chosen }
+            rebuildUi()
+        }
+        addToggleRow(panel, "Show Desktop Labels", "Display app & folder names on home pages", s.showDesktopLabels, palette) { v ->
+            prefs.updateSettings { it.showDesktopLabels = v }
+        }
+        addToggleRow(panel, "Lock Desktop", "Prevent accidental layout modifications", s.lockDesktop, palette) { v ->
+            prefs.updateSettings { it.lockDesktop = v }
+        }
+
+        addGroupLabel(panel, "DOCK & SEARCH BAR", palette)
+        addToggleRow(panel, "Enable Dock", "Show bottom shortcut dock across home pages", s.dockEnabled, palette) { v ->
+            prefs.updateSettings { it.dockEnabled = v }
+        }
+        addSliderRow(panel, "Dock Pages", s.dockPages, 1, 5, palette) { v ->
+            prefs.updateSettings { it.dockPages = v }
+        }
+        addSliderRow(panel, "Dock Icons per Page", s.dockCols, 3, 8, palette) { v ->
+            prefs.updateSettings { it.dockCols = v }
+        }
+        addEnumRow(panel, "Dock Style", s.dockStyle.label, DockStyle.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.dockStyle = chosen }
+            rebuildUi()
+        }
+        addToggleRow(panel, "Dock Icon Labels", "Show app names below dock icons", s.dockShowLabels, palette) { v ->
+            prefs.updateSettings { it.dockShowLabels = v }
+        }
+        addEnumRow(panel, "Search Bar Position", s.searchBarPosition.label, SearchBarPosition.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.searchBarPosition = chosen }
+            rebuildUi()
+        }
+        addEnumRow(panel, "Search Bar Style", s.searchBarStyle.label, SearchBarStyle.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.searchBarStyle = chosen }
+            rebuildUi()
+        }
+    }
+
+    private fun buildDrawerAndFoldersTab(panel: LinearLayout, palette: PaletteColors) {
+        val prefs = ColorNovaApp.instance.prefsStore
+        val s = prefs.settings
+        addEnumRow(panel, "Drawer Layout", s.drawerLayout.label, DrawerLayoutMode.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.drawerLayout = chosen }
+            rebuildUi()
+        }
+        addSliderRow(panel, "Drawer Columns", s.drawerCols, 3, 8, palette) { v ->
+            prefs.updateSettings { it.drawerCols = v }
+        }
+        addEnumRow(panel, "Drawer Search Position", s.drawerSearchPosition.label, DrawerSearchPosition.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.drawerSearchPosition = chosen }
+            rebuildUi()
+        }
+        addSliderRow(panel, "Background Opacity", s.drawerBackgroundAlpha, 80, 255, palette) { v ->
+            prefs.updateSettings { it.drawerBackgroundAlpha = v }
+        }
+        addToggleRow(panel, "Suggested Apps Row", "Frequently used apps row at top of drawer", s.drawerShowSuggestions, palette) { v ->
+            prefs.updateSettings { it.drawerShowSuggestions = v }
+        }
+        addToggleRow(panel, "Custom Drawer Tabs", "Filter apps into custom category tabs", s.drawerTabsEnabled, palette) { v ->
+            prefs.updateSettings { it.drawerTabsEnabled = v }
+        }
+        addToggleRow(panel, "A–Z Fast Scroller", "Quick jump alphabet bar on right edge", s.drawerFastScroll, palette) { v ->
+            prefs.updateSettings { it.drawerFastScroll = v }
+        }
+        addActionRow(panel, "Hidden Apps (${s.hiddenApps.size})", "Tap to unhide or hide apps from drawer", palette) {
+            promptManageHiddenApps()
+        }
+
+        addGroupLabel(panel, "FOLDERS (COLOROS LARGE + NOVA)", palette)
+        addEnumRow(panel, "Default Folder Style", s.defaultFolderStyle.label, FolderStyle.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.defaultFolderStyle = chosen }
+            rebuildUi()
+        }
+        addEnumRow(panel, "Folder Window Style", s.folderWindowStyle.label, FolderWindowStyle.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.folderWindowStyle = chosen }
+            rebuildUi()
+        }
+        addSliderRow(panel, "Expanded Folder Columns", s.folderGridCols, 2, 5, palette) { v ->
+            prefs.updateSettings { it.folderGridCols = v }
+        }
+    }
+
+    private fun buildLookAndBadgesTab(panel: LinearLayout, palette: PaletteColors) {
+        val prefs = ColorNovaApp.instance.prefsStore
+        val s = prefs.settings
+        val currentPackLabel = if (s.iconPackPackage.isNullOrBlank()) {
+            "System Icons"
+        } else {
+            ColorNovaApp.instance.iconPackManager.getInstalledIconPacks()
+                .firstOrNull { it.packageName == s.iconPackPackage }?.label ?: s.iconPackPackage!!
+        }
+        addActionRow(panel, "Icon Pack", currentPackLabel, palette) { promptIconPackPicker() }
+        addEnumRow(panel, "Adaptive Icon Shape", s.iconShape.label, IconShape.entries, { it.label }, palette) { chosen ->
+            ColorNovaApp.instance.iconPackManager.clearCache()
+            prefs.updateSettings { it.iconShape = chosen }
+            rebuildUi()
+        }
+        addEnumRow(panel, "Theme Palette", s.themePalette.label, ThemePalette.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.themePalette = chosen }
+            rebuildUi()
+        }
+        addEnumRow(panel, "Appearance Mode", s.appearanceMode.label, AppearanceMode.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.appearanceMode = chosen }
+            rebuildUi()
+        }
+        addToggleRow(panel, "Single-Line App Labels", "Truncate long names cleanly to 1 line", s.iconLabelSingleLine, palette) { v ->
+            prefs.updateSettings { it.iconLabelSingleLine = v }
+        }
+        addToggleRow(panel, "Label Drop Shadow", "Improve icon label readability on bright wallpapers", s.iconLabelShadow, palette) { v ->
+            prefs.updateSettings { it.iconLabelShadow = v }
+        }
+
+        addGroupLabel(panel, "NOTIFICATION BADGES", palette)
+        addEnumRow(panel, "Badge Style", s.badgeStyle.label, BadgeStyle.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.badgeStyle = chosen }
+            rebuildUi()
+        }
+        addEnumRow(panel, "Badge Corner", s.badgePosition.label, BadgePosition.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.badgePosition = chosen }
+            rebuildUi()
+        }
+    }
+
+    private fun buildGesturesAndRamTab(panel: LinearLayout, palette: PaletteColors) {
+        val prefs = ColorNovaApp.instance.prefsStore
+        val s = prefs.settings
+        addEnumRow(panel, "Recents Action Mode", s.recentsMode.label, RecentsMode.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.recentsMode = chosen }
+            rebuildUi()
+        }
+        addToggleRow(panel, "Show Free & Used RAM Bar in Recents", "Display live RAM usage bar & background RAM cleaner in Recents", s.showRamInRecents, palette) { v ->
+            prefs.updateSettings { it.showRamInRecents = v }
+        }
+        addActionRow(panel, "Usage Access Permission", "Allow live recent-app ordering inside ColorNova Recents", palette) {
+            runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+        }
+
+        addGroupLabel(panel, "HOME GESTURES", palette)
+        addGestureRow(panel, "Double Tap", s.doubleTapAction, palette) { a, k ->
+            prefs.updateSettings { it.doubleTapAction = a; it.doubleTapAppKey = k }
+        }
+        addGestureRow(panel, "Swipe Up (Desktop)", s.swipeUpDesktopAction, palette) { a, k ->
+            prefs.updateSettings { it.swipeUpDesktopAction = a; it.swipeUpDesktopAppKey = k }
+        }
+        addGestureRow(panel, "Swipe Down (Desktop)", s.swipeDownDesktopAction, palette) { a, k ->
+            prefs.updateSettings { it.swipeDownDesktopAction = a; it.swipeDownDesktopAppKey = k }
+        }
+        addGestureRow(panel, "Two-Finger Swipe Up", s.twoFingerSwipeUpAction, palette) { a, k ->
+            prefs.updateSettings { it.twoFingerSwipeUpAction = a; it.twoFingerSwipeUpAppKey = k }
+        }
+        addGestureRow(panel, "Two-Finger Swipe Down", s.twoFingerSwipeDownAction, palette) { a, k ->
+            prefs.updateSettings { it.twoFingerSwipeDownAction = a; it.twoFingerSwipeDownAppKey = k }
+        }
+        addGestureRow(panel, "Pinch In", s.pinchInAction, palette) { a, _ ->
+            prefs.updateSettings { it.pinchInAction = a }
+        }
+        addGestureRow(panel, "Pinch Out", s.pinchOutAction, palette) { a, _ ->
+            prefs.updateSettings { it.pinchOutAction = a }
+        }
+        addGestureRow(panel, "Home Button (on Default Page)", s.homeButtonAction, palette) { a, _ ->
+            prefs.updateSettings { it.homeButtonAction = a }
+        }
+    }
+
+    private fun buildBackupTab(panel: LinearLayout, palette: PaletteColors) {
+        val prefs = ColorNovaApp.instance.prefsStore
+        addActionRow(panel, "Export Launcher Backup (.json)", "Save all home screens, folders, dock & settings", palette) {
+            exportLauncher.launch("ColorNova-backup.json")
+        }
+        addActionRow(panel, "Restore Launcher Backup (.json)", "Import previously saved ColorNova layout & settings", palette) {
+            importLauncher.launch(arrayOf("application/json", "*/*"))
+        }
+        addActionRow(panel, "Reset Home Layout to Default", "Repopulate default ColorOS Large Folder & Dock", palette) {
+            AlertDialog.Builder(this)
+                .setTitle("Reset Home Layout?")
+                .setMessage("Your desktop pages and dock will be restored to defaults.")
+                .setPositiveButton("Reset") { _, _ ->
+                    prefs.resetLayoutToDefault()
+                    ColorNovaApp.instance.appRepository.reloadApps()
+                    Toast.makeText(this, "Home layout reset", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    private fun showOtaDialog(info: OtaReleaseInfo) {
+        val msg = buildString {
+            append("New Version: v${info.versionName} (code ${info.versionCode})\n")
+            if (info.changelog.isNotBlank()) {
+                append("\nChangelog:\n")
+                append(info.changelog)
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("ColorNova OTA Update")
+            .setMessage(msg)
+            .setPositiveButton("Download & Install") { _, _ -> startOtaDownload(info) }
+            .setNegativeButton("Later", null)
+            .show()
     }
 
     private fun isDefaultLauncher(): Boolean {
@@ -414,8 +721,10 @@ class LauncherSettingsActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val rm = getSystemService(RoleManager::class.java)
             if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
-                defaultHomeRoleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME))
-                return
+                val ok = runCatching {
+                    defaultHomeRoleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                }.isSuccess
+                if (ok) return
             }
         }
         runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
@@ -461,49 +770,41 @@ class LauncherSettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun addSection(title: String, palette: PaletteColors, builder: (LinearLayout) -> Unit) {
+    private fun addGroupLabel(panel: LinearLayout, title: String, palette: PaletteColors) {
         val dp = resources.displayMetrics.density
-        contentColumn.addView(TextView(this).apply {
-            text = title.uppercase()
+        maybeAddDivider(panel, palette)
+        panel.addView(TextView(this).apply {
+            text = title
             setTextColor(palette.accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.08f
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            topMargin = (8 * dp).toInt()
-            bottomMargin = (8 * dp).toInt()
-            marginStart = (4 * dp).toInt()
+            setPadding(0, (14 * dp).toInt(), 0, (4 * dp).toInt())
         })
+    }
 
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = BlurHelper.createGlassDrawable(palette.glassCard, palette.glassStroke, 20f * dp)
-            val p = (14 * dp).toInt()
-            setPadding(p, (6 * dp).toInt(), p, (6 * dp).toInt())
+    private fun maybeAddDivider(panel: LinearLayout, palette: PaletteColors) {
+        if (panel.childCount > 0) {
+            panel.addView(View(this).apply {
+                setBackgroundColor(palette.dividerColor)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
         }
-        builder(card)
-        contentColumn.addView(card, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = (14 * dp).toInt() })
     }
 
     private fun addToggleRow(
-        card: LinearLayout,
+        panel: LinearLayout,
         title: String,
         subtitle: String,
         initial: Boolean,
         palette: PaletteColors,
         onToggle: (Boolean) -> Unit
     ) {
+        maybeAddDivider(panel, palette)
         val dp = resources.displayMetrics.density
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, (10 * dp).toInt(), 0, (10 * dp).toInt())
+            setPadding(0, (12 * dp).toInt(), 0, (12 * dp).toInt())
         }
         val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         textCol.addView(TextView(this).apply {
@@ -517,20 +818,46 @@ class LauncherSettingsActivity : AppCompatActivity() {
             setTextColor(palette.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         })
-        val sw = Switch(this).apply {
-            isChecked = initial
-            setOnCheckedChangeListener { _, checked -> onToggle(checked) }
+
+        var state = initial
+        val trackW = (46 * dp).toInt()
+        val trackH = (26 * dp).toInt()
+        val thumbSz = (20 * dp).toInt()
+        val track = FrameLayout(this)
+        val thumb = View(this)
+
+        fun styleSwitch() {
+            track.background = GradientDrawable().apply {
+                cornerRadius = trackH / 2f
+                setColor(if (state) palette.accent else Color.argb(70, 140, 155, 180))
+            }
+            thumb.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+            val lp = FrameLayout.LayoutParams(thumbSz, thumbSz, Gravity.CENTER_VERTICAL or if (state) Gravity.END else Gravity.START).apply {
+                val m = (3 * dp).toInt()
+                setMargins(m, 0, m, 0)
+            }
+            thumb.layoutParams = lp
         }
+        track.addView(thumb)
+        styleSwitch()
+
         row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginEnd = (12 * dp).toInt()
         })
-        row.addView(sw)
-        row.setOnClickListener { sw.toggle() }
-        card.addView(row)
+        row.addView(track, LinearLayout.LayoutParams(trackW, trackH))
+        row.setOnClickListener {
+            state = !state
+            styleSwitch()
+            onToggle(state)
+        }
+        panel.addView(row)
     }
 
     private fun addSliderRow(
-        card: LinearLayout,
+        panel: LinearLayout,
         title: String,
         current: Int,
         min: Int,
@@ -538,12 +865,16 @@ class LauncherSettingsActivity : AppCompatActivity() {
         palette: PaletteColors,
         onCommit: (Int) -> Unit
     ) {
+        maybeAddDivider(panel, palette)
         val dp = resources.displayMetrics.density
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, (10 * dp).toInt(), 0, (10 * dp).toInt())
+            setPadding(0, (12 * dp).toInt(), 0, (12 * dp).toInt())
         }
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val titleTv = TextView(this).apply {
             text = title
             setTextColor(palette.textPrimary)
@@ -553,8 +884,10 @@ class LauncherSettingsActivity : AppCompatActivity() {
         val valTv = TextView(this).apply {
             text = current.toString()
             setTextColor(palette.accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.DEFAULT_BOLD
+            setPadding((10 * dp).toInt(), (3 * dp).toInt(), (10 * dp).toInt(), (3 * dp).toInt())
+            background = BlurHelper.createGlassDrawable(palette.accentSoft, Color.TRANSPARENT, 12f * dp, 0)
         }
         header.addView(titleTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(valTv)
@@ -562,10 +895,11 @@ class LauncherSettingsActivity : AppCompatActivity() {
         val seek = SeekBar(this).apply {
             this.max = (max - min).coerceAtLeast(1)
             this.progress = (current - min).coerceIn(0, this.max)
+            progressTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(palette.accent)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = min + p
-                    valTv.text = v.toString()
+                    valTv.text = (min + p).toString()
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) = Unit
                 override fun onStopTrackingTouch(sb: SeekBar?) {
@@ -577,23 +911,26 @@ class LauncherSettingsActivity : AppCompatActivity() {
         col.addView(seek, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = (4 * dp).toInt() })
-        card.addView(col)
+        ).apply { topMargin = (6 * dp).toInt() })
+        panel.addView(col)
     }
 
     private fun addActionRow(
-        card: LinearLayout,
+        panel: LinearLayout,
         title: String,
         subtitle: String,
         palette: PaletteColors,
         onClick: () -> Unit
     ) {
+        maybeAddDivider(panel, palette)
         val dp = resources.displayMetrics.density
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, (11 * dp).toInt(), 0, (11 * dp).toInt())
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, (12 * dp).toInt(), 0, (12 * dp).toInt())
             setOnClickListener { onClick() }
         }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(this).apply {
             text = title
             setTextColor(palette.textPrimary)
@@ -605,11 +942,18 @@ class LauncherSettingsActivity : AppCompatActivity() {
             setTextColor(palette.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
         })
-        card.addView(col)
+        val chevron = TextView(this).apply {
+            text = "›"
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        }
+        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(chevron)
+        panel.addView(row)
     }
 
     private fun <T> addEnumRow(
-        card: LinearLayout,
+        panel: LinearLayout,
         title: String,
         currentLabel: String,
         entries: List<T>,
@@ -617,7 +961,7 @@ class LauncherSettingsActivity : AppCompatActivity() {
         palette: PaletteColors,
         onPicked: (T) -> Unit
     ) {
-        addActionRow(card, title, currentLabel, palette) {
+        addActionRow(panel, title, currentLabel, palette) {
             val labels = entries.map(labelOf).toTypedArray()
             val curIdx = labels.indexOf(currentLabel).coerceAtLeast(0)
             AlertDialog.Builder(this)
@@ -631,13 +975,13 @@ class LauncherSettingsActivity : AppCompatActivity() {
     }
 
     private fun addGestureRow(
-        card: LinearLayout,
+        panel: LinearLayout,
         title: String,
         current: GestureAction,
         palette: PaletteColors,
         onPicked: (GestureAction, String?) -> Unit
     ) {
-        addActionRow(card, title, current.label, palette) {
+        addActionRow(panel, title, current.label, palette) {
             val actions = GestureAction.entries
             val labels = actions.map { it.label }.toTypedArray()
             AlertDialog.Builder(this)

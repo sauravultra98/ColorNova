@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
+import com.colornova.launcher.ColorNovaApp
 import com.colornova.launcher.model.GestureAction
+import com.colornova.launcher.model.RecentsMode
 import com.colornova.launcher.service.LauncherAccessibilityService
 import com.colornova.launcher.service.LauncherDeviceAdminReceiver
 import com.colornova.launcher.ui.settings.LauncherSettingsActivity
@@ -19,6 +21,7 @@ object GestureActionExecutor {
         fun openUniversalSearch()
         fun openIconPullDown()
         fun openSmartShelf()
+        fun openRecentsOverview()
         fun enterEditHomeMode()
         fun toggleDockVisibility()
         fun launchAppByKey(componentKey: String)
@@ -61,9 +64,14 @@ object GestureActionExecutor {
                 }
             }
             GestureAction.RECENTS -> {
-                val acc = LauncherAccessibilityService.instance
-                if (acc == null || !acc.openRecents()) {
-                    promptAccessibility(context)
+                val mode = ColorNovaApp.instance.prefsStore.settings.recentsMode
+                if (mode == RecentsMode.COLORNOVA_RAM_OVERVIEW) {
+                    callbacks.openRecentsOverview()
+                } else {
+                    val acc = LauncherAccessibilityService.instance
+                    if (acc == null || !acc.openRecents()) {
+                        promptAccessibility(context)
+                    }
                 }
             }
             GestureAction.LOCK_SCREEN -> {
