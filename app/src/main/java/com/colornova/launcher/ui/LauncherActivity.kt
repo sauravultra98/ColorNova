@@ -38,6 +38,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.colornova.launcher.ColorNovaApp
 import com.colornova.launcher.engine.BlurHelper
+import com.colornova.launcher.engine.CrashLogManager
 import com.colornova.launcher.engine.GestureActionExecutor
 import com.colornova.launcher.engine.PaletteColors
 import com.colornova.launcher.engine.SpringPhysicsEngine
@@ -70,6 +71,7 @@ import kotlin.math.abs
 class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallbacks {
 
     private lateinit var rootFrame: FrameLayout
+    private lateinit var statusBarTintView: View
     private lateinit var desktopLayer: LinearLayout
     private lateinit var fluidCloud: FluidCloudView
     private lateinit var topSearchSlot: FrameLayout
@@ -155,15 +157,13 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                 val palette = BlurHelper.resolvePalette(this, settings)
                 fluidCloud.refresh(palette)
                 dockView.bind(dockEntries, settings, palette)
-                if (!desktopPager.isInLayout) {
-                    refreshDesktopAdapter()
-                }
             }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLogManager.logEvent("LauncherActivity", "onCreate start")
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -208,6 +208,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         loadPersistedLayout()
         reloadAllUi()
         jumpToDefaultHomePage(smooth = false)
+        CrashLogManager.logEvent("LauncherActivity", "onCreate complete (apps=${app.appRepository.allApps.size})")
     }
 
     override fun onStart() {
@@ -237,7 +238,9 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (!::recentsOverlay.isInitialized) return
         if (Intent.ACTION_MAIN == intent.action) {
+            CrashLogManager.logEvent("LauncherActivity", "onNewIntent HOME")
             val wasHomeAlready =
                 recentsOverlay.visibility != View.VISIBLE &&
                     searchOverlay.visibility != View.VISIBLE &&
@@ -421,6 +424,15 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
+
+        statusBarTintView = View(this).apply {
+            visibility = View.GONE
+        }
+        rootFrame.addView(statusBarTintView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            0,
+            Gravity.TOP
+        ))
     }
 
     private fun buildEditModeToolbar(): LinearLayout {
@@ -468,6 +480,31 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             0,
             bottomInset + (8 * dp).toInt()
         )
+        updateStatusBarTint(ColorNovaApp.instance.prefsStore.settings)
+    }
+
+    private fun updateStatusBarTint(settings: LauncherSettings) {
+        if (!::statusBarTintView.isInitialized) return
+        if (!settings.statusBarBlueEnabled || topInset <= 0 || settings.statusBarTintIntensity <= 0) {
+            statusBarTintView.visibility = View.GONE
+            return
+        }
+        val baseColor = runCatching { Color.parseColor(settings.statusBarTintColorHex) }
+            .getOrDefault(Color.parseColor("#0A84FF"))
+        val topAlpha = (settings.statusBarTintIntensity * 255 / 100).coerceIn(0, 255)
+        val botAlpha = (topAlpha * 0.55f).toInt().coerceIn(0, 255)
+        val topC = Color.argb(topAlpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+        val botC = Color.argb(botAlpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+        statusBarTintView.background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(topC, botC)
+        )
+        statusBarTintView.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            topInset,
+            Gravity.TOP
+        )
+        statusBarTintView.visibility = View.VISIBLE
     }
 
     private fun loadPersistedLayout() {
@@ -492,6 +529,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         val settings = ColorNovaApp.instance.prefsStore.settings
         val palette = currentPalette()
 
+        updateStatusBarTint(settings)
         fluidCloud.refresh(palette)
         rebuildSearchBars(settings, palette)
         refreshDesktopAdapter()
@@ -552,25 +590,39 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
     }
 
     private fun refreshDesktopAdapter() {
-        val settings = ColorNovaApp.instance.prefsStore.settings
-        val palette = currentPalette()
-        val prevPage = desktopPager.currentItem
-        val adapter = DesktopPagerAdapter(settings, palette)
-        desktopPager.adapter = adapter
-        val maxPage = (adapter.itemCount - 1).coerceAtLeast(0)
-        desktopPager.setCurrentItem(prevPage.coerceIn(0, maxPage), false)
+        val applyUpdate = {
+            if (!isDestroyed && !isFinishing) {
+                runCatching {
+                    if (desktopPager.isFakeDragging) desktopPager.endFakeDrag()
+                    val settings = ColorNovaApp.instance.prefsStore.settings
+                    val palette = currentPalette()
+                    val prevPage = desktopPager.currentItem
+                    val adapter = DesktopPagerAdapter(settings, palette)
+                    desktopPager.adapter = adapter
+                    val maxPage = (adapter.itemCount - 1).coerceAtLeast(0)
+                    desktopPager.setCurrentItem(prevPage.coerceIn(0, maxPage), false)
+                }.onFailure {
+                    CrashLogManager.logError("DesktopPager", "Failed refreshing desktop adapter", it)
+                }
+            }
+        }
+        if (desktopPager.isInLayout) {
+            desktopPager.post { applyUpdate() }
+        } else {
+            applyUpdate()
+        }
     }
 
     private fun applyOverlayDepthEffect(progress: Float) {
         val settings = ColorNovaApp.instance.prefsStore.settings
         val p = progress.coerceIn(0f, 1f)
         if (settings.enableLuminousBlur) {
-            BlurHelper.applyRenderEffectBlur(desktopLayer, settings.blurRadius * p, p > 0.02f)
+            BlurHelper.applyRenderEffectBlur(desktopLayer, settings.blurRadius * p, p > 0.35f)
         } else {
             BlurHelper.applyRenderEffectBlur(desktopLayer, 0f, false)
         }
         if (settings.enableWallpaperZoom) {
-            val scale = 1f - 0.06f * p
+            val scale = 1f - 0.05f * p
             desktopLayer.scaleX = scale
             desktopLayer.scaleY = scale
         }
@@ -707,12 +759,17 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                 shortcuts.forEach { sc ->
                     options.add("⚡ ${sc.shortLabel ?: sc.longLabel ?: "Shortcut"}")
                 }
-                options.add("Edit Label / Icon / Swipe Action")
-                options.add("Move to Free Cell / Page")
-                options.add("Group into New Folder")
-                options.add("App Info")
-                options.add("Remove from Home")
-                options.add("Uninstall")
+                options.addAll(
+                    listOf(
+                        "Edit (Rename / Icon / Swipe)",
+                        "Change Icon from Icon Pack",
+                        "Add to Folder",
+                        "Move to Free Cell / Page",
+                        "App Info",
+                        "Remove from Home",
+                        "Uninstall (Delete)"
+                    )
+                )
 
                 AlertDialog.Builder(this)
                     .setTitle(item.customLabel ?: repo.getDisplayLabel(app))
@@ -721,16 +778,17 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                             repo.startShortcut(shortcuts[idx])
                         } else {
                             when (options[idx]) {
-                                "Edit Label / Icon / Swipe Action" -> showEditDesktopAppDialog(item, app)
+                                "Edit (Rename / Icon / Swipe)" -> showEditDesktopAppDialog(item, app)
+                                "Change Icon from Icon Pack" -> promptPickIconFromPack(app)
+                                "Add to Folder" -> promptAddAppToFolder(app, sourceDesktopItem = item)
                                 "Move to Free Cell / Page" -> promptMoveDesktopItem(item)
-                                "Group into New Folder" -> convertAppIntoFolder(item)
                                 "App Info" -> openAppInfo(app.packageName)
                                 "Remove from Home" -> {
                                     desktopItems.removeAll { it.id == item.id }
                                     saveDesktopItems()
                                     refreshDesktopAdapter()
                                 }
-                                "Uninstall" -> uninstallApp(app.packageName)
+                                "Uninstall (Delete)" -> uninstallApp(app.packageName)
                             }
                         }
                     }
@@ -740,10 +798,12 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                 val opts = arrayOf(
                     "Open Folder",
                     "Rename Folder",
+                    "Change Folder Icon (Nova)",
+                    "Reset Folder Icon to Preview",
                     "Folder Style (${item.folderStyle.label})",
                     "Add Apps to Folder",
                     "Swipe-Up Action (${item.swipeUpAction.label})",
-                    "Remove Folder"
+                    "Delete Folder"
                 )
                 AlertDialog.Builder(this)
                     .setTitle(item.title)
@@ -751,15 +811,32 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                         when (which) {
                             0 -> openFolderOverlay(item)
                             1 -> promptRenameFolder(item)
-                            2 -> promptFolderStyle(item)
-                            3 -> promptAddAppsToFolder(item)
-                            4 -> promptSwipeActionPicker(item.swipeUpAction, item.swipeUpAppKey) { a, k ->
+                            2 -> promptPickIconVisual("Choose Folder Icon") { packPkg, drawableName ->
+                                item.customIconPack = packPkg
+                                item.customIconDrawable = drawableName
+                                if (item.folderStyle == FolderStyle.LARGE_2X2 || item.folderStyle == FolderStyle.LARGE_3X3) {
+                                    item.folderStyle = FolderStyle.GRID
+                                    item.spanX = 1
+                                    item.spanY = 1
+                                }
+                                saveDesktopItems()
+                                refreshDesktopAdapter()
+                            }
+                            3 -> {
+                                item.customIconPack = null
+                                item.customIconDrawable = null
+                                saveDesktopItems()
+                                refreshDesktopAdapter()
+                            }
+                            4 -> promptFolderStyle(item)
+                            5 -> promptAddAppsToFolder(item)
+                            6 -> promptSwipeActionPicker(item.swipeUpAction, item.swipeUpAppKey) { a, k ->
                                 item.swipeUpAction = a
                                 item.swipeUpAppKey = k
                                 saveDesktopItems()
                                 refreshDesktopAdapter()
                             }
-                            5 -> {
+                            7 -> {
                                 desktopItems.removeAll { it.id == item.id }
                                 saveDesktopItems()
                                 refreshDesktopAdapter()
@@ -798,11 +875,14 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
         options.addAll(
             listOf(
                 "Add to Home Screen",
+                "Add to Folder",
                 "Add to Dock",
-                "Edit Label & Icon",
+                "Rename / Edit Label",
+                "Change Icon from Icon Pack",
+                "Reset Icon & Label",
                 "Hide from App Drawer",
                 "App Info",
-                "Uninstall"
+                "Uninstall (Delete)"
             )
         )
         AlertDialog.Builder(this)
@@ -817,11 +897,22 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                             addAppToCurrentPage(app)
                             appDrawerOverlay.closeWithSpring()
                         }
+                        "Add to Folder" -> promptAddAppToFolder(app, sourceDesktopItem = null)
                         "Add to Dock" -> {
                             addAppToDock(app)
                             appDrawerOverlay.closeWithSpring()
                         }
-                        "Edit Label & Icon" -> showEditGlobalAppDialog(app)
+                        "Rename / Edit Label" -> promptRenameGlobalApp(app)
+                        "Change Icon from Icon Pack" -> promptPickIconFromPack(app)
+                        "Reset Icon & Label" -> {
+                            ColorNovaApp.instance.prefsStore.updateSettings {
+                                it.customLabels.remove(app.componentKey)
+                                it.customIconDrawables.remove(app.componentKey)
+                                it.customIconPacks.remove(app.componentKey)
+                            }
+                            ColorNovaApp.instance.iconPackManager.clearCache()
+                            appDrawerOverlay.reloadData()
+                        }
                         "Hide from App Drawer" -> {
                             ColorNovaApp.instance.prefsStore.updateSettings {
                                 it.hiddenApps.add(app.componentKey)
@@ -829,7 +920,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                             appDrawerOverlay.reloadData()
                         }
                         "App Info" -> openAppInfo(app.packageName)
-                        "Uninstall" -> uninstallApp(app.packageName)
+                        "Uninstall (Delete)" -> uninstallApp(app.packageName)
                     }
                 }
             }
@@ -837,24 +928,73 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
     }
 
     private fun showDockEntryMenu(entry: DockEntry, anchor: View) {
-        val opts = arrayOf(
+        val repo = ColorNovaApp.instance.appRepository
+        if (entry.isFolder) {
+            val opts = arrayOf(
+                "Change Folder Icon (Nova)",
+                "Reset Folder Icon to Preview",
+                "Swipe-Up Action (${entry.swipeUpAction.label})",
+                "Remove from Dock"
+            )
+            AlertDialog.Builder(this)
+                .setTitle(entry.folderTitle ?: "Dock Folder")
+                .setItems(opts) { _, which ->
+                    when (which) {
+                        0 -> promptPickIconVisual("Choose Dock Folder Icon") { packPkg, drawableName ->
+                            entry.customIconPack = packPkg
+                            entry.customIconDrawable = drawableName
+                            saveDockEntries()
+                            dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
+                        }
+                        1 -> {
+                            entry.customIconPack = null
+                            entry.customIconDrawable = null
+                            saveDockEntries()
+                            dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
+                        }
+                        2 -> promptSwipeActionPicker(entry.swipeUpAction, entry.swipeUpAppKey) { a, k ->
+                            entry.swipeUpAction = a
+                            entry.swipeUpAppKey = k
+                            saveDockEntries()
+                            dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
+                        }
+                        3 -> {
+                            dockEntries.removeAll { it.id == entry.id }
+                            saveDockEntries()
+                            dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
+                        }
+                    }
+                }
+                .show()
+            return
+        }
+
+        val app = repo.findByKey(entry.componentKey)
+        val opts = mutableListOf(
+            "Rename / Edit Label",
+            "Change Icon from Icon Pack",
             "Swipe-Up Action (${entry.swipeUpAction.label})",
             "Replace with Another App",
             "Remove from Dock"
         )
+        if (app != null) opts.add("Uninstall (Delete)")
+
         AlertDialog.Builder(this)
-            .setTitle("Dock Item")
-            .setItems(opts) { _, which ->
-                when (which) {
-                    0 -> promptSwipeActionPicker(entry.swipeUpAction, entry.swipeUpAppKey) { a, k ->
-                        entry.swipeUpAction = a
-                        entry.swipeUpAppKey = k
+            .setTitle(app?.let { repo.getDisplayLabel(it) } ?: "Dock Item")
+            .setItems(opts.toTypedArray()) { _, which ->
+                when (opts[which]) {
+                    "Rename / Edit Label" -> if (app != null) promptRenameGlobalApp(app)
+                    "Change Icon from Icon Pack" -> if (app != null) promptPickIconFromPack(app)
+                    "Replace with Another App" -> promptPickAppForDock(entry.page, entry.slot)
+                    "Remove from Dock" -> {
+                        dockEntries.removeAll { it.id == entry.id }
                         saveDockEntries()
                         dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
                     }
-                    1 -> promptPickAppForDock(entry.page, entry.slot)
-                    2 -> {
-                        dockEntries.removeAll { it.id == entry.id }
+                    "Uninstall (Delete)" -> if (app != null) uninstallApp(app.packageName)
+                    else -> promptSwipeActionPicker(entry.swipeUpAction, entry.swipeUpAppKey) { a, k ->
+                        entry.swipeUpAction = a
+                        entry.swipeUpAppKey = k
                         saveDockEntries()
                         dockView.bind(dockEntries, ColorNovaApp.instance.prefsStore.settings, currentPalette())
                     }
@@ -863,10 +1003,61 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             .show()
     }
 
+    private fun promptAddAppToFolder(app: AppInfo, sourceDesktopItem: DesktopItem.AppShortcut?) {
+        val folders = desktopItems.filterIsInstance<DesktopItem.Folder>()
+        val labels = mutableListOf("+ Create New Folder")
+        folders.forEach { labels.add("📁 ${it.title} (${it.children.size} apps)") }
+
+        AlertDialog.Builder(this)
+            .setTitle("Add \"${ColorNovaApp.instance.appRepository.getDisplayLabel(app)}\" to Folder")
+            .setItems(labels.toTypedArray()) { _, idx ->
+                if (idx == 0) {
+                    if (sourceDesktopItem != null) {
+                        convertAppIntoFolder(sourceDesktopItem)
+                    } else {
+                        val page = currentDesktopPageIndex()
+                        val free = findFreeCell(page, 1, 1)
+                        if (free == null) {
+                            Toast.makeText(this, "No free space on this page", Toast.LENGTH_SHORT).show()
+                            return@setItems
+                        }
+                        val defaultStyle = ColorNovaApp.instance.prefsStore.settings.defaultFolderStyle
+                        val isLarge = defaultStyle == FolderStyle.LARGE_2X2 || defaultStyle == FolderStyle.LARGE_3X3
+                        val folder = DesktopItem.Folder(
+                            id = UUID.randomUUID().toString(),
+                            page = page,
+                            cellX = free.first,
+                            cellY = free.second,
+                            spanX = if (isLarge) 2 else 1,
+                            spanY = if (isLarge) 2 else 1,
+                            title = "Folder",
+                            children = mutableListOf(app.componentKey),
+                            folderStyle = defaultStyle
+                        )
+                        desktopItems.add(folder)
+                        saveDesktopItems()
+                        refreshDesktopAdapter()
+                    }
+                } else {
+                    val targetFolder = folders[idx - 1]
+                    if (!targetFolder.children.contains(app.componentKey)) {
+                        targetFolder.children.add(app.componentKey)
+                    }
+                    if (sourceDesktopItem != null) {
+                        desktopItems.removeAll { it.id == sourceDesktopItem.id }
+                    }
+                    saveDesktopItems()
+                    refreshDesktopAdapter()
+                    Toast.makeText(this, "Added to ${targetFolder.title}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
+    }
+
     private fun showEditDesktopAppDialog(item: DesktopItem.AppShortcut, app: AppInfo) {
         val opts = arrayOf(
-            "Custom Label",
-            "Pick Icon from Icon Pack",
+            "Rename / Custom Label",
+            "Change Icon from Icon Pack",
             "Swipe-Up Action (${item.swipeUpAction.label})",
             "Reset Overrides"
         )
@@ -879,7 +1070,7 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                             setText(item.customLabel ?: ColorNovaApp.instance.appRepository.getDisplayLabel(app))
                         }
                         AlertDialog.Builder(this)
-                            .setTitle("Custom Label")
+                            .setTitle("Rename Shortcut")
                             .setView(input)
                             .setPositiveButton("Save") { _, _ ->
                                 item.customLabel = input.text?.toString()?.trim()
@@ -903,7 +1094,9 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                         ColorNovaApp.instance.prefsStore.updateSettings {
                             it.customLabels.remove(app.componentKey)
                             it.customIconDrawables.remove(app.componentKey)
+                            it.customIconPacks.remove(app.componentKey)
                         }
+                        ColorNovaApp.instance.iconPackManager.clearCache()
                         saveDesktopItems()
                         refreshDesktopAdapter()
                     }
@@ -912,62 +1105,136 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
             .show()
     }
 
-    private fun showEditGlobalAppDialog(app: AppInfo) {
-        val opts = arrayOf("Custom Label", "Pick Icon from Icon Pack", "Reset")
+    private fun promptRenameGlobalApp(app: AppInfo) {
+        val input = EditText(this).apply {
+            setText(ColorNovaApp.instance.appRepository.getDisplayLabel(app))
+        }
         AlertDialog.Builder(this)
-            .setTitle(ColorNovaApp.instance.appRepository.getDisplayLabel(app))
-            .setItems(opts) { _, which ->
-                when (which) {
-                    0 -> {
-                        val input = EditText(this).apply {
-                            setText(ColorNovaApp.instance.appRepository.getDisplayLabel(app))
-                        }
-                        AlertDialog.Builder(this)
-                            .setTitle("Custom App Label")
-                            .setView(input)
-                            .setPositiveButton("Save") { _, _ ->
-                                val txt = input.text?.toString()?.trim().orEmpty()
-                                ColorNovaApp.instance.prefsStore.updateSettings {
-                                    if (txt.isNotEmpty()) it.customLabels[app.componentKey] = txt
-                                }
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
-                    }
-                    1 -> promptPickIconFromPack(app)
-                    2 -> ColorNovaApp.instance.prefsStore.updateSettings {
-                        it.customLabels.remove(app.componentKey)
-                        it.customIconDrawables.remove(app.componentKey)
-                    }
+            .setTitle("Rename App")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val txt = input.text?.toString()?.trim().orEmpty()
+                ColorNovaApp.instance.prefsStore.updateSettings {
+                    if (txt.isNotEmpty()) it.customLabels[app.componentKey] = txt
                 }
+                if (appDrawerOverlay.isOpen()) appDrawerOverlay.reloadData()
             }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
     private fun promptPickIconFromPack(app: AppInfo) {
-        val settings = ColorNovaApp.instance.prefsStore.settings
-        val packPkg = settings.iconPackPackage
-        if (packPkg.isNullOrBlank()) {
-            Toast.makeText(this, "Select an Icon Pack in Settings → Look & Feel first", Toast.LENGTH_LONG).show()
-            return
+        promptPickIconVisual("Pick Icon for ${ColorNovaApp.instance.appRepository.getDisplayLabel(app)}") { packPkg, drawableName ->
+            ColorNovaApp.instance.prefsStore.updateSettings {
+                it.customIconPacks[app.componentKey] = packPkg
+                it.customIconDrawables[app.componentKey] = drawableName
+            }
+            ColorNovaApp.instance.iconPackManager.clearCache()
+            refreshDesktopAdapter()
+            if (appDrawerOverlay.isOpen()) appDrawerOverlay.reloadData()
         }
+    }
+
+    private fun promptPickIconVisual(title: String, onPicked: (packPackage: String, drawableName: String) -> Unit) {
         val mgr = ColorNovaApp.instance.iconPackManager
-        mgr.ensurePackLoaded(packPkg)
-        val drawables = mgr.getPackDrawableNames().take(200)
-        if (drawables.isEmpty()) {
-            Toast.makeText(this, "No icon entries found in selected pack", Toast.LENGTH_SHORT).show()
+        val packs = mgr.getInstalledIconPacks()
+        if (packs.isEmpty()) {
+            Toast.makeText(this, "No icon packs installed (install an ADW/Nova icon pack first)", Toast.LENGTH_LONG).show()
             return
         }
+        val labels = packs.map { it.label }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Choose Icon Drawable")
-            .setItems(drawables.toTypedArray()) { _, idx ->
-                ColorNovaApp.instance.prefsStore.updateSettings {
-                    it.customIconDrawables[app.componentKey] = drawables[idx]
-                }
-                mgr.clearCache()
-                refreshDesktopAdapter()
+            .setTitle("Select Icon Pack")
+            .setItems(labels) { _, idx ->
+                val chosenPack = packs[idx]
+                showVisualDrawableGridDialog(title, chosenPack.packageName, onPicked)
             }
             .show()
+    }
+
+    private fun showVisualDrawableGridDialog(
+        title: String,
+        packPackage: String,
+        onPicked: (packPackage: String, drawableName: String) -> Unit
+    ) {
+        val mgr = ColorNovaApp.instance.iconPackManager
+        val allNames = mgr.getPackDrawableNames(packPackage)
+        if (allNames.isEmpty()) {
+            Toast.makeText(this, "No icon entries found in this icon pack", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val dp = resources.displayMetrics.density
+        val settings = ColorNovaApp.instance.prefsStore.settings
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = (12 * dp).toInt()
+            setPadding(p, p, p, p)
+        }
+        val filterInput = EditText(this).apply {
+            hint = "Filter icons (e.g. camera, phone, chrome)…"
+            isSingleLine = true
+        }
+        container.addView(filterInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = (8 * dp).toInt() })
+
+        var filteredNames = allNames.take(160)
+        val gridRv = RecyclerView(this).apply {
+            layoutManager = androidx.recyclerview.widget.GridLayoutManager(this@LauncherActivity, 4)
+        }
+        container.addView(gridRv, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            (380 * dp).toInt()
+        ))
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(container)
+            .setNegativeButton("Cancel", null)
+            .create()
+
+        fun bindGrid(names: List<String>) {
+            gridRv.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+                override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                    val iv = ImageView(this@LauncherActivity).apply {
+                        val sz = (64 * dp).toInt()
+                        layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sz)
+                        val pad = (8 * dp).toInt()
+                        setPadding(pad, pad, pad, pad)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }
+                    return object : RecyclerView.ViewHolder(iv) {}
+                }
+
+                override fun getItemCount(): Int = names.size
+
+                override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                    val name = names[position]
+                    val iv = holder.itemView as ImageView
+                    val bmp = mgr.getCustomDrawableBitmap(packPackage, name, settings.iconShape, 128)
+                    iv.setImageBitmap(bmp)
+                    iv.setOnClickListener {
+                        dialog.dismiss()
+                        onPicked(packPackage, name)
+                    }
+                }
+            }
+        }
+
+        bindGrid(filteredNames)
+        filterInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) {
+                val q = s?.toString()?.trim()?.lowercase().orEmpty()
+                filteredNames = if (q.isEmpty()) allNames.take(160) else allNames.filter { it.lowercase().contains(q) }.take(160)
+                bindGrid(filteredNames)
+            }
+        })
+
+        dialog.show()
     }
 
     private fun promptSwipeActionPicker(
@@ -1221,7 +1488,13 @@ class LauncherActivity : AppCompatActivity(), GestureActionExecutor.HostCallback
                 } else {
                     pendingWidgetId = id
                     pendingWidgetInfo = info
-                    bindWidgetLauncher.launch(widgetHostHelper.createBindIntent(id, info))
+                    runCatching {
+                        bindWidgetLauncher.launch(widgetHostHelper.createBindIntent(id, info))
+                    }.onFailure { err ->
+                        CrashLogManager.logError("Widget", "Failed launching widget bind", err)
+                        widgetHostHelper.deleteId(id)
+                        Toast.makeText(this, "Could not bind widget on this device", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             .show()

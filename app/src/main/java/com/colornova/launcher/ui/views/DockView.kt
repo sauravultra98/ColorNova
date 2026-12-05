@@ -128,7 +128,9 @@ class DockView(context: Context) : FrameLayout(context) {
                         children = entry.folderChildren,
                         folderStyle = entry.folderStyle,
                         swipeUpAction = entry.swipeUpAction,
-                        swipeUpAppKey = entry.swipeUpAppKey
+                        swipeUpAppKey = entry.swipeUpAppKey,
+                        customIconPack = entry.customIconPack,
+                        customIconDrawable = entry.customIconDrawable
                     )
                     val children = entry.folderChildren.mapNotNull { repo.findByKey(it) }
                     val fv = FolderIconView(context).apply {

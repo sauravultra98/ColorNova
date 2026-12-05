@@ -108,11 +108,13 @@ class AppIconView(context: Context) : FrameLayout(context) {
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
+        val effectivePack = settings.customIconPacks[app.componentKey]?.takeIf { it.isNotBlank() }
+            ?: settings.iconPackPackage
         val customDrawable = settings.customIconDrawables[app.componentKey]
         val bmp = ColorNovaApp.instance.iconPackManager.getIconBitmap(
             componentName = app.componentName,
             shape = settings.iconShape,
-            packPackage = settings.iconPackPackage,
+            packPackage = effectivePack,
             customDrawableName = customDrawable,
             sizePx = maxOf(144, iconSize)
         )
@@ -134,10 +136,10 @@ class AppIconView(context: Context) : FrameLayout(context) {
             topMargin = (4 * dp).toInt()
         }
 
-        updateBadge(app, settings)
+        updateBadge(app, settings, effectivePack)
     }
 
-    private fun updateBadge(app: AppInfo, settings: LauncherSettings) {
+    private fun updateBadge(app: AppInfo, settings: LauncherSettings, effectivePack: String?) {
         val count = LauncherNotificationListener.getCount(app.packageName)
         if (count <= 0 || settings.badgeStyle == BadgeStyle.NONE) {
             badgeView.visibility = GONE
@@ -145,13 +147,6 @@ class AppIconView(context: Context) : FrameLayout(context) {
         }
         val dp = resources.displayMetrics.density
         badgeView.visibility = VISIBLE
-        val badgeColor = when (settings.badgeStyle) {
-            BadgeStyle.DYNAMIC_COUNT, BadgeStyle.COLOR_DOT ->
-                ColorNovaApp.instance.iconPackManager.getDominantBadgeColor(app.componentName, settings.iconPackPackage)
-            BadgeStyle.NUMERIC_DOT -> Color.parseColor("#FF3B5C")
-            BadgeStyle.NONE -> Color.TRANSPARENT
-        }
-
         val showNumber = settings.badgeStyle == BadgeStyle.DYNAMIC_COUNT || settings.badgeStyle == BadgeStyle.NUMERIC_DOT
         val sizePx = if (showNumber) (18 * dp).toInt() else (10 * dp).toInt()
         val lp = LayoutParams(
@@ -165,11 +160,28 @@ class AppIconView(context: Context) : FrameLayout(context) {
         }
         badgeView.layoutParams = lp
         badgeView.text = if (showNumber) (if (count > 99) "99+" else count.toString()) else ""
-        badgeView.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = sizePx / 2f
-            setColor(badgeColor)
-            setStroke((1.5f * dp).toInt(), Color.argb(200, 255, 255, 255))
+
+        fun applyBadgeColor(color: Int) {
+            badgeView.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = sizePx / 2f
+                setColor(color)
+                setStroke((1.5f * dp).toInt(), Color.argb(200, 255, 255, 255))
+            }
+        }
+
+        if (settings.badgeStyle == BadgeStyle.NUMERIC_DOT) {
+            applyBadgeColor(Color.parseColor("#FF3B5C"))
+        } else {
+            val initialColor = ColorNovaApp.instance.iconPackManager.getCachedOrComputeBadgeColor(
+                app.componentName,
+                effectivePack
+            ) { computed ->
+                if (boundApp?.componentKey == app.componentKey && badgeView.visibility == VISIBLE) {
+                    applyBadgeColor(computed)
+                }
+            }
+            applyBadgeColor(initialColor)
         }
     }
 
@@ -189,6 +201,7 @@ class AppIconView(context: Context) : FrameLayout(context) {
                 val dy = event.rawY - downY
                 if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
                     removeCallbacks(longPressRunnable)
+                    SpringPhysicsEngine.pressDownFeedback(iconContainer, false, settings)
                 }
                 if (hasSwipeUpAction && !swipeTriggered && dy < -32f * resources.displayMetrics.density && abs(dy) > abs(dx) * 1.35f) {
                     swipeTriggered = true

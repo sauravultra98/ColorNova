@@ -1,8 +1,9 @@
 # Changelog
 
-## v1.1.0
-- Fixed crash when selecting ColorNova as the default Home launcher (`SmartShelfView` child re-attachment & lifecycle guards)
-- Redesigned UI with modern ColorOS 17 Liquid Glass multi-stop gradients, custom pill toggles, drawer drag handle pill, and visual RAM/Storage bars
-- Converted ColorNova Settings into a clean horizontal pill tab-based layout (*Setup & OTA*, *ColorOS 17*, *Home & Dock*, *Drawer & Folders*, *Look & Badges*, *Gestures & RAM*, *Backup*)
-- Added in-app OTA Updater (checks GitHub Releases `update.json`, downloads APK with live progress, and installs via `FileProvider`)
-- Added ColorNova Recents & RAM Overview with toggleable Free & Used RAM breakdown bar, background RAM cleanup, recent apps, and System Recents shortcut
+## v1.1.1
+- Fixed App Drawer scrolling bug (tracked top pull-to-close cleanly via `OnItemTouchListener` + fixed-size `RecyclerView` + interactive drag A–Z scroller)
+- Fixed choppy app open/close & drawer blur lag with hardware-layered `SpringPhysicsEngine`, `postOnAnimation` return springs, quantized/cached `RenderEffect` blur, async `Palette` badge colors, and eliminating redundant desktop rebuilds on notifications
+- Added **Overlap Stack Cards** style to Recents alongside Free & Used RAM breakdown and Clean RAM button
+- Moved Settings category pill tabs to the bottom for one-handed ColorOS ergonomics and added **Theme Style** (*ColorOS Liquid Glass*, *Material You*, *Frosted Blur Glass*, *Pure Minimal*), **Material Dynamic Accent**, **Glass Borders**, **Glass Opacity**, and **Status Bar Blue Background & Intensity** controls
+- Upgraded long-press icon & folder menus: rename, delete/uninstall, add to folder, and a searchable 4-column **Visual Icon Pack Grid Picker** for both apps and Nova-style custom folder icons
+- Added persistent `CrashLogManager` with View, Share, Export `.txt`, and Clear controls in *Setup & OTA*

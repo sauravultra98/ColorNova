@@ -6,10 +6,10 @@ import android.content.Intent
 import android.content.pm.LauncherApps
 import android.graphics.Rect
 import android.os.Build
+import android.os.Looper
 import android.os.UserHandle
 import android.view.View
 import androidx.dynamicanimation.animation.DynamicAnimation
-import androidx.dynamicanimation.animation.FloatPropertyCompat
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import com.colornova.launcher.model.LauncherSettings
@@ -23,12 +23,22 @@ object SpringPhysicsEngine {
         property: DynamicAnimation.ViewProperty,
         targetValue: Float,
         stiffness: Float = 420f,
-        dampingRatio: Float = 0.82f,
+        dampingRatio: Float = 0.86f,
         startVelocity: Float = 0f,
+        useHardwareLayer: Boolean = true,
         onEnd: (() -> Unit)? = null
-    ): SpringAnimation {
+    ): SpringAnimation? {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            view.post { springTo(view, property, targetValue, stiffness, dampingRatio, startVelocity, useHardwareLayer, onEnd) }
+            return null
+        }
         val key = view.hashCode() * 31 + property.hashCode()
         ACTIVE_SPRINGS[key]?.cancel()
+
+        val prevLayer = view.layerType
+        if (useHardwareLayer && prevLayer == View.LAYER_TYPE_NONE) {
+            view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        }
 
         val anim = SpringAnimation(view, property, targetValue).apply {
             spring = SpringForce(targetValue).apply {
@@ -40,6 +50,9 @@ object SpringPhysicsEngine {
             }
             addEndListener { _, canceled, _, _ ->
                 ACTIVE_SPRINGS.remove(key)
+                if (useHardwareLayer && !canceled && view.layerType == View.LAYER_TYPE_HARDWARE) {
+                    view.setLayerType(View.LAYER_TYPE_NONE, null)
+                }
                 if (!canceled) onEnd?.invoke()
             }
         }
@@ -48,48 +61,15 @@ object SpringPhysicsEngine {
         return anim
     }
 
-    fun springFloat(
-        keyId: Int,
-        startValue: Float,
-        targetValue: Float,
-        stiffness: Float = 380f,
-        dampingRatio: Float = 0.85f,
-        onUpdate: (Float) -> Unit,
-        onEnd: (() -> Unit)? = null
-    ): SpringAnimation {
-        ACTIVE_SPRINGS[keyId]?.cancel()
-        var current = startValue
-        val prop = object : FloatPropertyCompat<Any>("float_prop_$keyId") {
-            override fun getValue(obj: Any?): Float = current
-            override fun setValue(obj: Any?, value: Float) {
-                current = value
-                onUpdate(value)
-            }
-        }
-        val anim = SpringAnimation(Any(), prop, targetValue).apply {
-            spring = SpringForce(targetValue).apply {
-                this.stiffness = stiffness.coerceIn(80f, 1500f)
-                this.dampingRatio = dampingRatio.coerceIn(0.45f, 1.0f)
-            }
-            addEndListener { _, canceled, _, _ ->
-                ACTIVE_SPRINGS.remove(keyId)
-                if (!canceled) onEnd?.invoke()
-            }
-        }
-        ACTIVE_SPRINGS[keyId] = anim
-        anim.start()
-        return anim
-    }
-
     fun pressDownFeedback(view: View, pressed: Boolean, settings: LauncherSettings) {
-        val target = if (pressed) 0.90f else 1.0f
+        val target = if (pressed) 0.91f else 1.0f
         if (!settings.enableParallelSpringAnimations) {
             view.scaleX = target
             view.scaleY = target
             return
         }
-        springTo(view, DynamicAnimation.SCALE_X, target, stiffness = 750f, dampingRatio = 0.72f)
-        springTo(view, DynamicAnimation.SCALE_Y, target, stiffness = 750f, dampingRatio = 0.72f)
+        springTo(view, DynamicAnimation.SCALE_X, target, stiffness = 820f, dampingRatio = 0.78f, useHardwareLayer = false)
+        springTo(view, DynamicAnimation.SCALE_Y, target, stiffness = 820f, dampingRatio = 0.78f, useHardwareLayer = false)
     }
 
     fun launchWithColorOSAnimation(
@@ -101,14 +81,15 @@ object SpringPhysicsEngine {
         desktopRoot: View?,
         settings: LauncherSettings
     ): Boolean {
+        // Compute system reveal/scale-up bundle directly from tapped icon bounds
         val options = if (sourceView != null && sourceView.width > 0 && sourceView.height > 0) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 ActivityOptions.makeClipRevealAnimation(
                     sourceView,
-                    sourceView.width / 4,
-                    sourceView.height / 4,
-                    sourceView.width / 2,
-                    sourceView.height / 2
+                    0,
+                    0,
+                    sourceView.width,
+                    sourceView.height
                 )
             } else {
                 ActivityOptions.makeScaleUpAnimation(
@@ -123,28 +104,25 @@ object SpringPhysicsEngine {
             ActivityOptions.makeBasic()
         }
 
-        // Parallel ColorOS desktop depth-recede animation
+        // Smooth hardware-layered desktop depth-recede (no alpha fighting with system window transition)
         if (desktopRoot != null && settings.enableParallelSpringAnimations) {
+            desktopRoot.animate().cancel()
+            desktopRoot.setLayerType(View.LAYER_TYPE_HARDWARE, null)
             springTo(
                 desktopRoot,
                 DynamicAnimation.SCALE_X,
-                0.93f,
-                stiffness = settings.springStiffness,
-                dampingRatio = 0.9f
+                0.95f,
+                stiffness = 340f,
+                dampingRatio = 0.90f,
+                useHardwareLayer = false
             )
             springTo(
                 desktopRoot,
                 DynamicAnimation.SCALE_Y,
-                0.93f,
-                stiffness = settings.springStiffness,
-                dampingRatio = 0.9f
-            )
-            springTo(
-                desktopRoot,
-                DynamicAnimation.ALPHA,
-                0.65f,
-                stiffness = settings.springStiffness,
-                dampingRatio = 0.95f
+                0.95f,
+                stiffness = 340f,
+                dampingRatio = 0.90f,
+                useHardwareLayer = false
             )
         }
 
@@ -165,8 +143,8 @@ object SpringPhysicsEngine {
             } else {
                 false
             }
-        }.getOrElse {
-            // Fallback without options if OEM blocks bundle
+        }.getOrElse { err ->
+            CrashLogManager.logError("Launch", "ClipReveal launch failed, using fallback", err)
             runCatching {
                 if (componentName != null) {
                     val intent = Intent(Intent.ACTION_MAIN).apply {
@@ -188,34 +166,34 @@ object SpringPhysicsEngine {
     }
 
     fun restoreDesktopFromAppReturn(desktopRoot: View, settings: LauncherSettings) {
+        desktopRoot.alpha = 1f
         if (!settings.enableParallelSpringAnimations) {
             desktopRoot.scaleX = 1f
             desktopRoot.scaleY = 1f
-            desktopRoot.alpha = 1f
+            desktopRoot.setLayerType(View.LAYER_TYPE_NONE, null)
             return
         }
-        if (desktopRoot.scaleX < 0.99f || desktopRoot.alpha < 0.99f) {
-            springTo(
-                desktopRoot,
-                DynamicAnimation.SCALE_X,
-                1.0f,
-                stiffness = settings.springStiffness,
-                dampingRatio = settings.springDamping
-            )
-            springTo(
-                desktopRoot,
-                DynamicAnimation.SCALE_Y,
-                1.0f,
-                stiffness = settings.springStiffness,
-                dampingRatio = settings.springDamping
-            )
-            springTo(
-                desktopRoot,
-                DynamicAnimation.ALPHA,
-                1.0f,
-                stiffness = settings.springStiffness,
-                dampingRatio = 0.95f
-            )
+        if (desktopRoot.scaleX < 0.995f) {
+            desktopRoot.postOnAnimation {
+                springTo(
+                    desktopRoot,
+                    DynamicAnimation.SCALE_X,
+                    1.0f,
+                    stiffness = 360f,
+                    dampingRatio = 0.88f,
+                    useHardwareLayer = true
+                )
+                springTo(
+                    desktopRoot,
+                    DynamicAnimation.SCALE_Y,
+                    1.0f,
+                    stiffness = 360f,
+                    dampingRatio = 0.88f,
+                    useHardwareLayer = true
+                )
+            }
+        } else if (desktopRoot.layerType != View.LAYER_TYPE_NONE) {
+            desktopRoot.setLayerType(View.LAYER_TYPE_NONE, null)
         }
     }
 }

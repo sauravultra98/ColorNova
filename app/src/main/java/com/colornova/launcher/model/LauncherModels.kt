@@ -133,6 +133,18 @@ enum class RecentsMode(val label: String) {
     SYSTEM_RECENTS_ONLY("System Recents Only")
 }
 
+enum class RecentsStyle(val label: String) {
+    OVERLAP_CARDS("Overlap Stack Cards (ColorOS)"),
+    GRID("Compact App Grid")
+}
+
+enum class ThemeStyle(val label: String) {
+    COLOROS_LIQUID_GLASS("ColorOS Liquid Glass"),
+    MATERIAL_YOU("Material You (Tonal)"),
+    FROSTED_BLUR("Frosted Blur Glass"),
+    PURE_MINIMAL("Pure Minimal")
+}
+
 data class AppInfo(
     val packageName: String,
     val activityName: String,
@@ -180,7 +192,9 @@ sealed class DesktopItem {
         val children: MutableList<String> = mutableListOf(),
         var folderStyle: FolderStyle = FolderStyle.GRID,
         var swipeUpAction: GestureAction = GestureAction.NONE,
-        var swipeUpAppKey: String? = null
+        var swipeUpAppKey: String? = null,
+        var customIconPack: String? = null,
+        var customIconDrawable: String? = null
     ) : DesktopItem()
 
     data class Widget(
@@ -215,6 +229,8 @@ sealed class DesktopItem {
                 put("folderStyle", folderStyle.name)
                 put("swipeUpAction", swipeUpAction.name)
                 put("swipeUpAppKey", swipeUpAppKey ?: JSONObject.NULL)
+                put("customIconPack", customIconPack ?: JSONObject.NULL)
+                put("customIconDrawable", customIconDrawable ?: JSONObject.NULL)
                 put("children", JSONArray(children))
             }
             is Widget -> {
@@ -264,7 +280,9 @@ sealed class DesktopItem {
                         children = list,
                         folderStyle = safeEnum(obj.optString("folderStyle"), FolderStyle.GRID),
                         swipeUpAction = safeEnum(obj.optString("swipeUpAction"), GestureAction.NONE),
-                        swipeUpAppKey = obj.optString("swipeUpAppKey").takeIf { it.isNotEmpty() && it != "null" }
+                        swipeUpAppKey = obj.optString("swipeUpAppKey").takeIf { it.isNotEmpty() && it != "null" },
+                        customIconPack = obj.optString("customIconPack").takeIf { it.isNotEmpty() && it != "null" },
+                        customIconDrawable = obj.optString("customIconDrawable").takeIf { it.isNotEmpty() && it != "null" }
                     )
                 }
                 "widget" -> Widget(
@@ -292,7 +310,9 @@ data class DockEntry(
     val folderChildren: MutableList<String> = mutableListOf(),
     var folderStyle: FolderStyle = FolderStyle.GRID,
     var swipeUpAction: GestureAction = GestureAction.NONE,
-    var swipeUpAppKey: String? = null
+    var swipeUpAppKey: String? = null,
+    var customIconPack: String? = null,
+    var customIconDrawable: String? = null
 ) {
     val isFolder: Boolean get() = componentKey == null
 
@@ -306,6 +326,8 @@ data class DockEntry(
         put("folderStyle", folderStyle.name)
         put("swipeUpAction", swipeUpAction.name)
         put("swipeUpAppKey", swipeUpAppKey ?: JSONObject.NULL)
+        put("customIconPack", customIconPack ?: JSONObject.NULL)
+        put("customIconDrawable", customIconDrawable ?: JSONObject.NULL)
     }
 
     companion object {
@@ -326,7 +348,9 @@ data class DockEntry(
                 folderChildren = children,
                 folderStyle = safeEnum(obj.optString("folderStyle"), FolderStyle.GRID),
                 swipeUpAction = safeEnum(obj.optString("swipeUpAction"), GestureAction.NONE),
-                swipeUpAppKey = obj.optString("swipeUpAppKey").takeIf { it.isNotEmpty() && it != "null" }
+                swipeUpAppKey = obj.optString("swipeUpAppKey").takeIf { it.isNotEmpty() && it != "null" },
+                customIconPack = obj.optString("customIconPack").takeIf { it.isNotEmpty() && it != "null" },
+                customIconDrawable = obj.optString("customIconDrawable").takeIf { it.isNotEmpty() && it != "null" }
             )
         }
     }
@@ -409,13 +433,22 @@ data class LauncherSettings(
     var folderWindowStyle: FolderWindowStyle = FolderWindowStyle.COLOROS_IMMERSIVE,
     var folderGridCols: Int = 3,
 
-    // Look & Feel / Icon Pack
+    // Look & Feel / Icon Pack / Themes
     var iconPackPackage: String? = null,
     var iconShape: IconShape = IconShape.COLOROS_PEBBLE,
     var iconLabelSingleLine: Boolean = true,
     var iconLabelShadow: Boolean = true,
+    var themeStyle: ThemeStyle = ThemeStyle.COLOROS_LIQUID_GLASS,
     var themePalette: ThemePalette = ThemePalette.COLOROS_AQUA,
     var appearanceMode: AppearanceMode = AppearanceMode.SYSTEM,
+    var useMaterialDynamicColors: Boolean = false,
+    var showGlassBorders: Boolean = true,
+    var glassOpacity: Int = 185,
+
+    // Status Bar Background Tint
+    var statusBarBlueEnabled: Boolean = false,
+    var statusBarTintColorHex: String = "#0A84FF",
+    var statusBarTintIntensity: Int = 60,
 
     // Gestures (Nova + ColorOS)
     var doubleTapAction: GestureAction = GestureAction.LOCK_SCREEN,
@@ -438,12 +471,14 @@ data class LauncherSettings(
 
     // Recents & Memory
     var recentsMode: RecentsMode = RecentsMode.COLORNOVA_RAM_OVERVIEW,
+    var recentsStyle: RecentsStyle = RecentsStyle.OVERLAP_CARDS,
     var showRamInRecents: Boolean = true,
 
     // Hidden & Custom overrides
     var hiddenApps: MutableSet<String> = mutableSetOf(),
     var customLabels: MutableMap<String, String> = mutableMapOf(),
-    var customIconDrawables: MutableMap<String, String> = mutableMapOf()
+    var customIconDrawables: MutableMap<String, String> = mutableMapOf(),
+    var customIconPacks: MutableMap<String, String> = mutableMapOf()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("enableParallelSpringAnimations", enableParallelSpringAnimations)
@@ -496,8 +531,16 @@ data class LauncherSettings(
         put("iconShape", iconShape.name)
         put("iconLabelSingleLine", iconLabelSingleLine)
         put("iconLabelShadow", iconLabelShadow)
+        put("themeStyle", themeStyle.name)
         put("themePalette", themePalette.name)
         put("appearanceMode", appearanceMode.name)
+        put("useMaterialDynamicColors", useMaterialDynamicColors)
+        put("showGlassBorders", showGlassBorders)
+        put("glassOpacity", glassOpacity)
+
+        put("statusBarBlueEnabled", statusBarBlueEnabled)
+        put("statusBarTintColorHex", statusBarTintColorHex)
+        put("statusBarTintIntensity", statusBarTintIntensity)
 
         put("doubleTapAction", doubleTapAction.name)
         put("doubleTapAppKey", doubleTapAppKey ?: JSONObject.NULL)
@@ -517,11 +560,13 @@ data class LauncherSettings(
         put("badgePosition", badgePosition.name)
 
         put("recentsMode", recentsMode.name)
+        put("recentsStyle", recentsStyle.name)
         put("showRamInRecents", showRamInRecents)
 
         put("hiddenApps", JSONArray(hiddenApps.toList()))
         put("customLabels", JSONObject(customLabels as Map<*, *>))
         put("customIconDrawables", JSONObject(customIconDrawables as Map<*, *>))
+        put("customIconPacks", JSONObject(customIconPacks as Map<*, *>))
     }
 
     companion object {
@@ -577,8 +622,16 @@ data class LauncherSettings(
             s.iconShape = safeEnum(obj.optString("iconShape"), s.iconShape)
             s.iconLabelSingleLine = obj.optBoolean("iconLabelSingleLine", s.iconLabelSingleLine)
             s.iconLabelShadow = obj.optBoolean("iconLabelShadow", s.iconLabelShadow)
+            s.themeStyle = safeEnum(obj.optString("themeStyle"), s.themeStyle)
             s.themePalette = safeEnum(obj.optString("themePalette"), s.themePalette)
             s.appearanceMode = safeEnum(obj.optString("appearanceMode"), s.appearanceMode)
+            s.useMaterialDynamicColors = obj.optBoolean("useMaterialDynamicColors", s.useMaterialDynamicColors)
+            s.showGlassBorders = obj.optBoolean("showGlassBorders", s.showGlassBorders)
+            s.glassOpacity = obj.optInt("glassOpacity", s.glassOpacity).coerceIn(60, 255)
+
+            s.statusBarBlueEnabled = obj.optBoolean("statusBarBlueEnabled", s.statusBarBlueEnabled)
+            s.statusBarTintColorHex = obj.optString("statusBarTintColorHex", s.statusBarTintColorHex).ifBlank { "#0A84FF" }
+            s.statusBarTintIntensity = obj.optInt("statusBarTintIntensity", s.statusBarTintIntensity).coerceIn(0, 100)
 
             s.doubleTapAction = safeEnum(obj.optString("doubleTapAction"), s.doubleTapAction)
             s.doubleTapAppKey = obj.optString("doubleTapAppKey").takeIf { it.isNotEmpty() && it != "null" }
@@ -598,6 +651,7 @@ data class LauncherSettings(
             s.badgePosition = safeEnum(obj.optString("badgePosition"), s.badgePosition)
 
             s.recentsMode = safeEnum(obj.optString("recentsMode"), s.recentsMode)
+            s.recentsStyle = safeEnum(obj.optString("recentsStyle"), s.recentsStyle)
             s.showRamInRecents = obj.optBoolean("showRamInRecents", s.showRamInRecents)
 
             obj.optJSONArray("hiddenApps")?.let { arr ->
@@ -613,6 +667,11 @@ data class LauncherSettings(
             obj.optJSONObject("customIconDrawables")?.let { mapObj ->
                 mapObj.keys().forEach { k ->
                     s.customIconDrawables[k] = mapObj.optString(k)
+                }
+            }
+            obj.optJSONObject("customIconPacks")?.let { mapObj ->
+                mapObj.keys().forEach { k ->
+                    s.customIconPacks[k] = mapObj.optString(k)
                 }
             }
             return s

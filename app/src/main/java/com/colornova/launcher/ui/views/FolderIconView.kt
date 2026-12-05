@@ -86,7 +86,31 @@ class FolderIconView(context: Context) : FrameLayout(context) {
         cardContainer.removeAllViews()
 
         val isLarge = folder.folderStyle == FolderStyle.LARGE_2X2 || folder.folderStyle == FolderStyle.LARGE_3X3
-        if (isLarge) {
+        val customPack = folder.customIconPack
+        val customDrawable = folder.customIconDrawable
+        val customBmp = if (!isLarge && !customPack.isNullOrBlank() && !customDrawable.isNullOrBlank()) {
+            ColorNovaApp.instance.iconPackManager.getCustomDrawableBitmap(
+                customPack,
+                customDrawable,
+                settings.iconShape,
+                192
+            )
+        } else null
+
+        if (customBmp != null) {
+            // Nova-style custom folder icon
+            val sizePx = (52f * dp * iconScale).toInt().coerceIn((34 * dp).toInt(), (84 * dp).toInt())
+            cardContainer.layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            cardContainer.background = null
+            cardContainer.setPadding(0, 0, 0, 0)
+            val iv = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageBitmap(customBmp)
+            }
+            cardContainer.addView(iv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        } else if (isLarge) {
             val cols = if (folder.folderStyle == FolderStyle.LARGE_2X2) 2 else 3
             val directSlots = cols * cols - 1
             cardContainer.layoutParams = LinearLayout.LayoutParams(
@@ -97,10 +121,11 @@ class FolderIconView(context: Context) : FrameLayout(context) {
                 val m = (4 * dp).toInt()
                 setMargins(m, m, m, m)
             }
-            cardContainer.background = BlurHelper.createGlassDrawable(
-                fillColor = palette.glassCard,
-                strokeColor = palette.glassStroke,
-                cornerRadiusPx = 22f * dp
+            cardContainer.background = BlurHelper.createLiquidGlassCard(
+                palette.glassCard,
+                palette.glassCardBottom,
+                palette.glassStroke,
+                24f * dp
             )
             val pad = (10 * dp).toInt()
             cardContainer.setPadding(pad, pad, pad, pad)
@@ -125,13 +150,14 @@ class FolderIconView(context: Context) : FrameLayout(context) {
 
                 if (slot < directSlots && slot < apps.size) {
                     val app = apps[slot]
+                    val effPack = settings.customIconPacks[app.componentKey]?.takeIf { it.isNotBlank() } ?: settings.iconPackPackage
                     val iv = ImageView(context).apply {
                         scaleType = ImageView.ScaleType.FIT_CENTER
                         setImageBitmap(
                             iconManager.getIconBitmap(
                                 app.componentName,
                                 settings.iconShape,
-                                settings.iconPackPackage,
+                                effPack,
                                 settings.customIconDrawables[app.componentKey],
                                 144
                             )
@@ -148,7 +174,6 @@ class FolderIconView(context: Context) : FrameLayout(context) {
                     }
                     cell.addView(iv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
                 } else if (slot == directSlots && apps.size > directSlots) {
-                    // Mini 2x2 cluster showing remaining apps -> tap to expand folder!
                     val miniGrid = GridLayout(context).apply {
                         columnCount = 2
                         rowCount = 2
@@ -166,11 +191,12 @@ class FolderIconView(context: Context) : FrameLayout(context) {
                             scaleType = ImageView.ScaleType.FIT_CENTER
                             if (i < overflow.size) {
                                 val a = overflow[i]
+                                val effPack = settings.customIconPacks[a.componentKey]?.takeIf { it.isNotBlank() } ?: settings.iconPackPackage
                                 setImageBitmap(
                                     iconManager.getIconBitmap(
                                         a.componentName,
                                         settings.iconShape,
-                                        settings.iconPackPackage,
+                                        effPack,
                                         settings.customIconDrawables[a.componentKey],
                                         64
                                     )
@@ -201,10 +227,11 @@ class FolderIconView(context: Context) : FrameLayout(context) {
             cardContainer.layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
-            cardContainer.background = BlurHelper.createGlassDrawable(
-                fillColor = palette.glassCard,
-                strokeColor = palette.glassStroke,
-                cornerRadiusPx = sizePx * 0.28f
+            cardContainer.background = BlurHelper.createLiquidGlassCard(
+                palette.glassCard,
+                palette.glassCardBottom,
+                palette.glassStroke,
+                sizePx * 0.28f
             )
             val pad = (6 * dp).toInt()
             cardContainer.setPadding(pad, pad, pad, pad)
@@ -215,6 +242,8 @@ class FolderIconView(context: Context) : FrameLayout(context) {
         labelView.text = folder.title
         if (settings.iconLabelShadow) {
             labelView.setShadowLayer(4f, 0f, 1.5f, Color.argb(175, 0, 0, 0))
+        } else {
+            labelView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
         }
         labelView.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -236,8 +265,9 @@ class FolderIconView(context: Context) : FrameLayout(context) {
                 val preview = apps.take(3).reversed()
                 preview.forEachIndexed { idx, app ->
                     val sz = (innerPx * 0.68f).toInt()
+                    val effPack = settings.customIconPacks[app.componentKey]?.takeIf { it.isNotBlank() } ?: settings.iconPackPackage
                     val iv = ImageView(context).apply {
-                        setImageBitmap(iconManager.getIconBitmap(app.componentName, settings.iconShape, settings.iconPackPackage, null, 72))
+                        setImageBitmap(iconManager.getIconBitmap(app.componentName, settings.iconShape, effPack, settings.customIconDrawables[app.componentKey], 72))
                         translationX = (idx - 1) * innerPx * 0.12f
                         translationY = (1 - idx) * innerPx * 0.08f
                     }
@@ -248,8 +278,9 @@ class FolderIconView(context: Context) : FrameLayout(context) {
                 val preview = apps.take(3)
                 preview.forEachIndexed { idx, app ->
                     val sz = (innerPx * 0.62f).toInt()
+                    val effPack = settings.customIconPacks[app.componentKey]?.takeIf { it.isNotBlank() } ?: settings.iconPackPackage
                     val iv = ImageView(context).apply {
-                        setImageBitmap(iconManager.getIconBitmap(app.componentName, settings.iconShape, settings.iconPackPackage, null, 72))
+                        setImageBitmap(iconManager.getIconBitmap(app.componentName, settings.iconShape, effPack, settings.customIconDrawables[app.componentKey], 72))
                         rotation = (idx - 1) * 16f
                         translationX = (idx - 1) * innerPx * 0.14f
                     }
@@ -263,8 +294,9 @@ class FolderIconView(context: Context) : FrameLayout(context) {
                 }
                 apps.take(3).forEach { app ->
                     val sz = (innerPx * 0.30f).toInt()
+                    val effPack = settings.customIconPacks[app.componentKey]?.takeIf { it.isNotBlank() } ?: settings.iconPackPackage
                     val iv = ImageView(context).apply {
-                        setImageBitmap(iconManager.getIconBitmap(app.componentName, settings.iconShape, settings.iconPackPackage, null, 56))
+                        setImageBitmap(iconManager.getIconBitmap(app.componentName, settings.iconShape, effPack, settings.customIconDrawables[app.componentKey], 56))
                     }
                     row.addView(iv, LinearLayout.LayoutParams(sz, sz).apply { marginEnd = 2 })
                 }
@@ -280,7 +312,8 @@ class FolderIconView(context: Context) : FrameLayout(context) {
                         scaleType = ImageView.ScaleType.FIT_CENTER
                         if (i < apps.size) {
                             val a = apps[i]
-                            setImageBitmap(iconManager.getIconBitmap(a.componentName, settings.iconShape, settings.iconPackPackage, null, 64))
+                            val effPack = settings.customIconPacks[a.componentKey]?.takeIf { it.isNotBlank() } ?: settings.iconPackPackage
+                            setImageBitmap(iconManager.getIconBitmap(a.componentName, settings.iconShape, effPack, settings.customIconDrawables[a.componentKey], 64))
                         }
                     }
                     val lp = GridLayout.LayoutParams(
@@ -314,6 +347,7 @@ class FolderIconView(context: Context) : FrameLayout(context) {
                 val dy = event.rawY - downY
                 if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
                     removeCallbacks(longPressRunnable)
+                    SpringPhysicsEngine.pressDownFeedback(cardContainer, false, settings)
                 }
                 if (hasSwipeUpAction && !swipeTriggered && dy < -32f * resources.displayMetrics.density && abs(dy) > abs(dx) * 1.35f) {
                     swipeTriggered = true

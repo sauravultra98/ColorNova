@@ -31,6 +31,7 @@ import com.colornova.launcher.model.DrawerLayoutMode
 import com.colornova.launcher.model.DrawerSearchPosition
 import com.colornova.launcher.model.DrawerTab
 import java.util.UUID
+import kotlin.math.abs
 
 class AppDrawerOverlay(context: Context) : FrameLayout(context) {
 
@@ -61,7 +62,11 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
     }
 
     private val contentFrame = FrameLayout(context)
-    private val recyclerView = RecyclerView(context)
+    private val recyclerView = RecyclerView(context).apply {
+        setHasFixedSize(true)
+        setItemViewCacheSize(28)
+        overScrollMode = View.OVER_SCROLL_ALWAYS
+    }
     private val horizontalPager = ViewPager2(context)
 
     private val fastScroller = LinearLayout(context).apply {
@@ -79,16 +84,21 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
     private var displayedApps: List<AppInfo> = emptyList()
     private var openProgress: Float = 0f
 
+    // Properly tracked pull-to-close from top of RecyclerView
+    private var rvTouchStartY = 0f
+    private var rvTrackingActive = false
+    private var rvStartedAtTop = false
+
     init {
         visibility = GONE
         val dp = resources.displayMetrics.density
-        mainColumn.setPadding((14 * dp).toInt(), (44 * dp).toInt(), (14 * dp).toInt(), (20 * dp).toInt())
+        mainColumn.setPadding((14 * dp).toInt(), (42 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt())
 
         tabsScroll.addView(tabsRow, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         contentFrame.addView(recyclerView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         contentFrame.addView(horizontalPager, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        contentFrame.addView(fastScroller, LayoutParams((22 * dp).toInt(), LayoutParams.MATCH_PARENT, Gravity.END))
+        contentFrame.addView(fastScroller, LayoutParams((24 * dp).toInt(), LayoutParams.MATCH_PARENT, Gravity.END))
 
         addView(mainColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -101,21 +111,35 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
             }
         })
 
-        // Pull down at top of vertical recycler to close drawer smoothly
-        var pullStartY = 0f
-        recyclerView.setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> pullStartY = ev.rawY
-                MotionEvent.ACTION_MOVE -> {
-                    val dy = ev.rawY - pullStartY
-                    if (!recyclerView.canScrollVertically(-1) && dy > 70 * dp) {
-                        closeWithSpring()
-                        return@setOnTouchListener true
+        // Observe ACTION_DOWN via OnItemTouchListener even when AppIconView consumes touch
+        recyclerView.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+            override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        rvTouchStartY = e.rawY
+                        rvTrackingActive = true
+                        rvStartedAtTop = !rv.canScrollVertically(-1)
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (rvTrackingActive && rvStartedAtTop && !rv.canScrollVertically(-1)) {
+                            val dy = e.rawY - rvTouchStartY
+                            if (dy > 96 * dp) {
+                                rvTrackingActive = false
+                                closeWithSpring()
+                                return true
+                            }
+                        } else if (rv.canScrollVertically(-1)) {
+                            rvStartedAtTop = false
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        rvTrackingActive = false
+                        rvStartedAtTop = false
                     }
                 }
+                return false
             }
-            false
-        }
+        })
     }
 
     fun isOpen(): Boolean = visibility == VISIBLE && openProgress > 0.2f
@@ -125,6 +149,7 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
         if (visibility != VISIBLE && p > 0f) {
             visibility = VISIBLE
             reloadData()
+            setLayerType(LAYER_TYPE_HARDWARE, null)
         }
         openProgress = p
         val h = resources.displayMetrics.heightPixels.toFloat()
@@ -132,6 +157,7 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
         alpha = (p * 1.15f).coerceIn(0f, 1f)
         onDrawerProgressChanged?.invoke(p)
         if (p == 0f) {
+            setLayerType(LAYER_TYPE_NONE, null)
             visibility = GONE
             onDrawerClosed?.invoke()
         }
@@ -153,7 +179,7 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
                 DynamicAnimation.TRANSLATION_Y,
                 0f,
                 stiffness = settings.springStiffness,
-                dampingRatio = settings.springDamping,
+                dampingRatio = settings.springDamping.coerceAtLeast(0.84f),
                 startVelocity = velocityPxPerSec
             )
             SpringPhysicsEngine.springTo(this, DynamicAnimation.ALPHA, 1f, 520f, 0.95f)
@@ -169,7 +195,9 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
         val h = resources.displayMetrics.heightPixels.toFloat()
         openProgress = 0f
         onDrawerProgressChanged?.invoke(0f)
-        searchBar.setText("")
+        if (searchBar.text?.isNotEmpty() == true) {
+            searchBar.setText("")
+        }
         if (settings.enableParallelSpringAnimations) {
             SpringPhysicsEngine.springTo(
                 this,
@@ -201,7 +229,7 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
         mainColumn.removeAllViews()
         val handlePill = View(context).apply {
             background = BlurHelper.createGlassDrawable(
-                Color.argb(95, 255, 255, 255),
+                Color.argb(110, 255, 255, 255),
                 Color.TRANSPARENT,
                 3f * dp,
                 0
@@ -217,7 +245,7 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
             palette.glassCard,
             palette.glassCardBottom,
             palette.glassStroke,
-            22f * dp
+            24f * dp
         )
         searchBar.setTextColor(palette.textPrimary)
         searchBar.setHintTextColor(palette.textSecondary)
@@ -227,8 +255,8 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            bottomMargin = (12 * dp).toInt()
-            topMargin = (4 * dp).toInt()
+            bottomMargin = (10 * dp).toInt()
+            topMargin = (6 * dp).toInt()
         }
 
         if (settings.drawerSearchPosition == DrawerSearchPosition.TOP) {
@@ -248,7 +276,7 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
             mainColumn.addView(suggestionsContainer, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (10 * dp).toInt() })
+            ).apply { bottomMargin = (12 * dp).toInt() })
         }
 
         mainColumn.addView(contentFrame, LinearLayout.LayoutParams(
@@ -284,7 +312,7 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
                 background = BlurHelper.createGlassDrawable(
                     fillColor = if (selected) palette.accent else palette.glassCard,
                     strokeColor = palette.glassStroke,
-                    cornerRadiusPx = 16f * dp
+                    cornerRadiusPx = 18f * dp
                 )
                 setOnClickListener {
                     activeTabId = tab.id
@@ -310,7 +338,7 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(palette.accent)
             setPadding((12 * dp).toInt(), (7 * dp).toInt(), (12 * dp).toInt(), (7 * dp).toInt())
-            background = BlurHelper.createGlassDrawable(palette.glassCard, palette.glassStroke, 16f * dp)
+            background = BlurHelper.createGlassDrawable(palette.glassCard, palette.glassStroke, 18f * dp)
             setOnClickListener { promptCreateTab(palette) }
         }
         tabsRow.addView(addChip)
@@ -375,11 +403,16 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
         val settings = ColorNovaApp.instance.prefsStore.settings
         val repo = ColorNovaApp.instance.appRepository
         suggestionsContainer.removeAllViews()
-        suggestionsContainer.background = BlurHelper.createGlassDrawable(palette.glassCard, palette.glassStroke, 20f * dp)
+        suggestionsContainer.background = BlurHelper.createLiquidGlassCard(
+            palette.glassCard,
+            palette.glassCardBottom,
+            palette.glassStroke,
+            22f * dp
+        )
         suggestionsContainer.setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
 
         val header = TextView(context).apply {
-            text = "Suggested"
+            text = "Recent & Suggested"
             setTextColor(palette.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
@@ -452,8 +485,15 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
             fastScroller.visibility = GONE
             return
         }
+        val dp = resources.displayMetrics.density
         fastScroller.visibility = VISIBLE
         fastScroller.removeAllViews()
+        fastScroller.background = BlurHelper.createGlassDrawable(
+            Color.argb(45, 255, 255, 255),
+            Color.TRANSPARENT,
+            12f * dp,
+            0
+        )
         val repo = ColorNovaApp.instance.appRepository
         val letters = apps.mapNotNull { repo.getDisplayLabel(it).firstOrNull()?.uppercaseChar() }.distinct()
         for (ch in letters) {
@@ -463,18 +503,28 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
-                setOnClickListener {
-                    val idx = apps.indexOfFirst {
-                        repo.getDisplayLabel(it).startsWith(ch, ignoreCase = true)
-                    }
-                    if (idx >= 0) recyclerView.scrollToPosition(idx)
-                }
             }
             fastScroller.addView(tv, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
             ))
+        }
+        // Interactive drag scrub along A-Z pill
+        fastScroller.setOnTouchListener { v, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_MOVE) {
+                val frac = (ev.y / v.height.coerceAtLeast(1)).coerceIn(0f, 0.999f)
+                val letterIdx = (frac * letters.size).toInt().coerceIn(0, letters.size - 1)
+                val targetChar = letters[letterIdx]
+                val pos = apps.indexOfFirst { repo.getDisplayLabel(it).startsWith(targetChar, ignoreCase = true) }
+                if (pos >= 0) {
+                    (recyclerView.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(pos, 0)
+                        ?: recyclerView.scrollToPosition(pos)
+                }
+                true
+            } else {
+                false
+            }
         }
     }
 
@@ -514,12 +564,13 @@ class AppDrawerOverlay(context: Context) : FrameLayout(context) {
                 val row = holder.root as LinearLayout
                 row.removeAllViews()
                 val dp = resources.displayMetrics.density
+                val effPack = settings.customIconPacks[app.componentKey]?.takeIf { it.isNotBlank() } ?: settings.iconPackPackage
                 val iv = ImageView(context).apply {
                     setImageBitmap(
                         ColorNovaApp.instance.iconPackManager.getIconBitmap(
                             app.componentName,
                             settings.iconShape,
-                            settings.iconPackPackage,
+                            effPack,
                             settings.customIconDrawables[app.componentKey],
                             112
                         )

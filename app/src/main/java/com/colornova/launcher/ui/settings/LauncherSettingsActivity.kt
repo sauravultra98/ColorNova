@@ -30,6 +30,7 @@ import com.colornova.launcher.BuildConfig
 import com.colornova.launcher.ColorNovaApp
 import com.colornova.launcher.R
 import com.colornova.launcher.engine.BlurHelper
+import com.colornova.launcher.engine.CrashLogManager
 import com.colornova.launcher.engine.OtaReleaseInfo
 import com.colornova.launcher.engine.OtaUpdater
 import com.colornova.launcher.engine.PaletteColors
@@ -46,9 +47,11 @@ import com.colornova.launcher.model.IconShape
 import com.colornova.launcher.model.PageIndicatorStyle
 import com.colornova.launcher.model.PageTransition
 import com.colornova.launcher.model.RecentsMode
+import com.colornova.launcher.model.RecentsStyle
 import com.colornova.launcher.model.SearchBarPosition
 import com.colornova.launcher.model.SearchBarStyle
 import com.colornova.launcher.model.ThemePalette
+import com.colornova.launcher.model.ThemeStyle
 import com.colornova.launcher.model.WallpaperScrollMode
 import com.colornova.launcher.service.LauncherAccessibilityService
 import com.colornova.launcher.service.LauncherNotificationListener
@@ -94,6 +97,20 @@ class LauncherSettingsActivity : AppCompatActivity() {
             Toast.makeText(this, "Backup exported successfully", Toast.LENGTH_SHORT).show()
         }.onFailure {
             Toast.makeText(this, "Export failed: ${it.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val exportLogsLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        uri ?: return@registerForActivityResult
+        runCatching {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(CrashLogManager.readFullLogReport().toByteArray(Charsets.UTF_8))
+            }
+            Toast.makeText(this, "Crash & runtime logs saved", Toast.LENGTH_SHORT).show()
+        }.onFailure {
+            Toast.makeText(this, "Save failed: ${it.message}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -154,14 +171,14 @@ class LauncherSettingsActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ))
-        rootContainer.addView(tabBarScroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
         rootContainer.addView(contentScroll, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             0,
             1f
+        ))
+        rootContainer.addView(tabBarScroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
         ))
 
         setContentView(rootContainer)
@@ -172,8 +189,8 @@ class LauncherSettingsActivity : AppCompatActivity() {
             val hPad = (16 * dp).toInt()
             rootContainer.setPadding(0, sys.top + (10 * dp).toInt(), 0, sys.bottom)
             headerSlot.setPadding(hPad, 0, hPad, (10 * dp).toInt())
-            tabBarRow.setPadding(hPad, (4 * dp).toInt(), hPad, (10 * dp).toInt())
-            tabContentColumn.setPadding(hPad, (4 * dp).toInt(), hPad, (24 * dp).toInt())
+            tabBarRow.setPadding(hPad, (10 * dp).toInt(), hPad, (12 * dp).toInt())
+            tabContentColumn.setPadding(hPad, (4 * dp).toInt(), hPad, (16 * dp).toInt())
             insets
         }
 
@@ -438,19 +455,68 @@ class LauncherSettingsActivity : AppCompatActivity() {
             ).apply { topMargin = (6 * dp).toInt(); bottomMargin = (8 * dp).toInt() })
         }
 
-        ColorNovaApp.instance.readLastCrashLog()?.let { crashText ->
-            addGroupLabel(panel, "DIAGNOSTICS", palette)
-            addActionRow(panel, "Previous Crash Recorded", "Tap to inspect or clear stacktrace", palette) {
-                AlertDialog.Builder(this)
-                    .setTitle("Last Crash Log")
-                    .setMessage(crashText.take(2500))
-                    .setPositiveButton("Clear") { _, _ ->
-                        ColorNovaApp.instance.clearLastCrashLog()
-                        rebuildUi()
-                    }
-                    .setNegativeButton("Close", null)
-                    .show()
+        addGroupLabel(panel, "CRASH & RUNTIME LOGS", palette)
+        addToggleRow(
+            panel,
+            "Store Crash & Runtime Logs",
+            "Automatically save crash stacktraces & events for troubleshooting",
+            CrashLogManager.storeLogsEnabled,
+            palette
+        ) { enabled ->
+            CrashLogManager.setStoreLogsEnabled(enabled)
+        }
+        val crashSummary = if (CrashLogManager.hasCrashLogs()) {
+            "Crash log recorded — tap to view, share, or export"
+        } else {
+            "No crashes recorded — view runtime diagnostic events"
+        }
+        addActionRow(panel, "View Saved Logs", crashSummary, palette) {
+            showLogsViewerDialog()
+        }
+        addActionRow(panel, "Share Log Report", "Send full crash & runtime logs via Share sheet", palette) {
+            shareLogsText()
+        }
+        addActionRow(panel, "Export Logs to File (.txt)", "Save ColorNova-crash-logs.txt to device storage", palette) {
+            exportLogsLauncher.launch("ColorNova-crash-logs.txt")
+        }
+    }
+
+    private fun showLogsViewerDialog() {
+        val report = CrashLogManager.readFullLogReport()
+        val scroll = ScrollView(this)
+        val tv = TextView(this).apply {
+            text = report
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.MONOSPACE
+            val p = (16 * resources.displayMetrics.density).toInt()
+            setPadding(p, p, p, p)
+            setTextIsSelectable(true)
+        }
+        scroll.addView(tv)
+        AlertDialog.Builder(this)
+            .setTitle("ColorNova Crash & Runtime Logs")
+            .setView(scroll)
+            .setPositiveButton("Share") { _, _ -> shareLogsText() }
+            .setNeutralButton("Export .txt") { _, _ -> exportLogsLauncher.launch("ColorNova-crash-logs.txt") }
+            .setNegativeButton("Clear") { _, _ ->
+                CrashLogManager.clearAllLogs()
+                Toast.makeText(this, "Logs cleared", Toast.LENGTH_SHORT).show()
+                rebuildUi()
             }
+            .show()
+    }
+
+    private fun shareLogsText() {
+        val report = CrashLogManager.readFullLogReport()
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "ColorNova Launcher Crash Logs")
+                putExtra(Intent.EXTRA_TEXT, report)
+            }
+            startActivity(Intent.createChooser(intent, "Share ColorNova Logs"))
+        }.onFailure {
+            Toast.makeText(this, "Could not open share sheet: ${it.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -606,6 +672,12 @@ class LauncherSettingsActivity : AppCompatActivity() {
             prefs.updateSettings { it.iconShape = chosen }
             rebuildUi()
         }
+
+        addGroupLabel(panel, "THEMES, MATERIAL & BLUR", palette)
+        addEnumRow(panel, "Theme Style", s.themeStyle.label, ThemeStyle.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.themeStyle = chosen }
+            rebuildUi()
+        }
         addEnumRow(panel, "Theme Palette", s.themePalette.label, ThemePalette.entries, { it.label }, palette) { chosen ->
             prefs.updateSettings { it.themePalette = chosen }
             rebuildUi()
@@ -614,14 +686,57 @@ class LauncherSettingsActivity : AppCompatActivity() {
             prefs.updateSettings { it.appearanceMode = chosen }
             rebuildUi()
         }
+        addToggleRow(panel, "Material You Dynamic Accent", "Use Android wallpaper Monet accent across launcher UI", s.useMaterialDynamicColors, palette) { v ->
+            prefs.updateSettings { it.useMaterialDynamicColors = v }
+            rebuildUi()
+        }
+        addToggleRow(panel, "Luminous Glass Borders", "Show specular white rim highlights on glass cards", s.showGlassBorders, palette) { v ->
+            prefs.updateSettings { it.showGlassBorders = v }
+            rebuildUi()
+        }
+        addSliderRow(panel, "Glass Surface Opacity", s.glassOpacity, 60, 255, palette) { v ->
+            prefs.updateSettings { it.glassOpacity = v }
+            rebuildUi()
+        }
+
+        addGroupLabel(panel, "STATUS BAR BACKGROUND", palette)
+        addToggleRow(panel, "Status Bar Background Tint", "Enable blue or custom frosted gradient behind status bar", s.statusBarBlueEnabled, palette) { v ->
+            prefs.updateSettings { it.statusBarBlueEnabled = v }
+        }
+        val sbPresets = listOf(
+            "ColorOS Blue" to "#0A84FF",
+            "Deep Sapphire" to "#0044AA",
+            "Ocean Cyan" to "#00B4D8",
+            "Indigo Night" to "#3B38A0",
+            "Dark Scrim" to "#111827"
+        )
+        val curSbName = sbPresets.firstOrNull { it.second.equals(s.statusBarTintColorHex, ignoreCase = true) }?.first ?: s.statusBarTintColorHex
+        addActionRow(panel, "Status Bar Tint Color", curSbName, palette) {
+            val names = sbPresets.map { it.first }.toTypedArray()
+            val idx = sbPresets.indexOfFirst { it.second.equals(s.statusBarTintColorHex, ignoreCase = true) }.coerceAtLeast(0)
+            AlertDialog.Builder(this)
+                .setTitle("Status Bar Tint Color")
+                .setSingleChoiceItems(names, idx) { d, chosenIdx ->
+                    d.dismiss()
+                    prefs.updateSettings {
+                        it.statusBarTintColorHex = sbPresets[chosenIdx].second
+                        it.statusBarBlueEnabled = true
+                    }
+                    rebuildUi()
+                }
+                .show()
+        }
+        addSliderRow(panel, "Status Bar Tint Intensity (%)", s.statusBarTintIntensity, 0, 100, palette) { v ->
+            prefs.updateSettings { it.statusBarTintIntensity = v }
+        }
+
+        addGroupLabel(panel, "LABELS & NOTIFICATION BADGES", palette)
         addToggleRow(panel, "Single-Line App Labels", "Truncate long names cleanly to 1 line", s.iconLabelSingleLine, palette) { v ->
             prefs.updateSettings { it.iconLabelSingleLine = v }
         }
         addToggleRow(panel, "Label Drop Shadow", "Improve icon label readability on bright wallpapers", s.iconLabelShadow, palette) { v ->
             prefs.updateSettings { it.iconLabelShadow = v }
         }
-
-        addGroupLabel(panel, "NOTIFICATION BADGES", palette)
         addEnumRow(panel, "Badge Style", s.badgeStyle.label, BadgeStyle.entries, { it.label }, palette) { chosen ->
             prefs.updateSettings { it.badgeStyle = chosen }
             rebuildUi()
@@ -637,6 +752,10 @@ class LauncherSettingsActivity : AppCompatActivity() {
         val s = prefs.settings
         addEnumRow(panel, "Recents Action Mode", s.recentsMode.label, RecentsMode.entries, { it.label }, palette) { chosen ->
             prefs.updateSettings { it.recentsMode = chosen }
+            rebuildUi()
+        }
+        addEnumRow(panel, "Recents Layout Style", s.recentsStyle.label, RecentsStyle.entries, { it.label }, palette) { chosen ->
+            prefs.updateSettings { it.recentsStyle = chosen }
             rebuildUi()
         }
         addToggleRow(panel, "Show Free & Used RAM Bar in Recents", "Display live RAM usage bar & background RAM cleaner in Recents", s.showRamInRecents, palette) { v ->
