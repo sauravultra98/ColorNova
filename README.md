@@ -22,18 +22,27 @@ A custom Android Home Launcher built for **ColorOS 17** (`minSdk 26` / `targetSd
 - **Gestures & Inputs:** Configurable Double Tap, Swipe Up/Down, Two-Finger Swipe Up/Down, Pinch In/Out, and Home Button actions mapped to App Drawer, Universal Search, Notifications, Quick Settings, Lock Screen, Recents, Icon Pull-Down, Smart Shelf, Edit Mode, or any installed app.
 - **Dynamic Notification Badges:** Real-time counts via `NotificationListenerService` with vibrant badge color extracted from each app's icon via `Palette`.
 - **Backup & Restore:** Export and import the complete launcher layout, folders, dock, tabs, and settings as a `.json` file.
-- **AppWidgets:** Full `AppWidgetHost` support with widget picker, binding flow, and interactive `W-/W+/H-/H+` span resizing.
+- **AppWidgets & Built-in Glass Widgets:** Full `AppWidgetHost` support (`W-/W+/H-/H+` span resizing) plus 4 built-in Liquid Glass widgets (*Flux Clock & Date*, *Live RAM & Storage Monitor*, *Search & Battery Pill*, *Quick Note*).
+- **Status Bar Tint & Frosted Context Popups:** Theme-matched rounded frosted long-press popups (`ContextPopupOverlay`), ColorOS 17 blurred wallpaper App Drawer (`All | Categories` pill, bottom search capsule), and Status Bar Tint styles (*Smooth Fade Gradient*, *Uniform Translucent Bar*, *Frosted Glass Strip*) with **Wallpaper Accent** and transparency controls.
+
+---
+
+## Reference Screenshots
+
+| Rounded Frosted Context Popup | Blurred Wallpaper App Drawer |
+| :---: | :---: |
+| ![Context Popup](screenshots/context-popup-reference.jpg) | ![Blurred App Drawer](screenshots/blurred-drawer-reference.jpg) |
 
 ---
 
 ## ColorOS 17 Non-Root Platform Notes
 - **System Home Gesture Morphing:** On non-rooted ColorOS 17, the system navigation gesture bar's app-to-icon recents animation is bound to the stock system launcher (`Quickstep`). ColorNova provides full spring physics and clip-reveal launch/return animations inside the launcher, while optional **Accessibility Service** (`ColorNova Gesture Actions`) enables Lock Screen, Notifications, Quick Settings, and Recents from gestures without root.
-- **Notification Badges & Fluid Cloud:** Grant **Notification Access** in *ColorNova Settings → System & ColorOS 17 Setup* to enable live notification counts and Fluid Cloud alerts.
+- **Notification Badges & Fluid Cloud:** Grant **Notification Access** in *ColorNova Settings → Setup & OTA* to enable live notification counts and Fluid Cloud alerts.
 
 ---
 
 ## Building
-Build via Gradle on desktop/CI (`.github/workflows/build.yml`) or on-device with `gradle` + `aapt2`:
+Built automatically via GitHub Actions (`.github/workflows/build.yml`), publishing direct signed `.apk` releases and `update.json` for in-app OTA:
 ```bash
 gradle assembleRelease --no-daemon
 ```
