@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ColorNova Launcher</string>
+    <string name="settings_title">ColorNova Settings</string>
+    <string name="accessibility_service_label">ColorNova Gesture Actions</string>
+    <string name="accessibility_service_desc">Enables gesture shortcuts on ColorOS 17 such as Lock Screen, Quick Settings, Notifications, and Recents without root.</string>
+    <string name="notification_listener_label">ColorNova Badges &amp; Fluid Cloud</string>
+    <string name="device_admin_desc">Allows ColorNova Launcher to lock the screen via gestures.</string>
+    <string name="search_hint">Search apps, shortcuts, math, web…</string>
+    <string name="drawer_search_hint">Search apps…</string>
+    <string name="no_apps_found">No matching apps</string>
+</resources>

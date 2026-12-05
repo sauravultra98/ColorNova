@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="coloros_aqua">#0091FF</color>
+    <color name="coloros_aqua_soft">#400091FF</color>
+    <color name="coloros_glass_dark">#99141820</color>
+    <color name="coloros_glass_light">#B8F5F8FC</color>
+    <color name="coloros_stroke_light">#4DFFFFFF</color>
+    <color name="coloros_stroke_dark">#2EFFFFFF</color>
+    <color name="settings_bg_dark">#0D1017</color>
+    <color name="settings_card_dark">#181D28</color>
+    <color name="settings_text_primary">#F4F7FC</color>
+    <color name="settings_text_secondary">#9AA5B8</color>
+    <color name="badge_default">#FF3B5C</color>
+</resources>

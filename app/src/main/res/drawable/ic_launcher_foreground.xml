@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Liquid Glass Pebble Card -->
+    <path
+        android:fillColor="#44FFFFFF"
+        android:pathData="M30,36 C30,28 36,24 54,24 C72,24 78,28 78,36 C78,44 78,64 78,72 C78,80 72,84 54,84 C36,84 30,80 30,72 C30,64 30,44 30,36 Z" />
+    <!-- Four ColorOS/Nova Grid Orbs -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M43,43m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+    <path
+        android:fillColor="#B3FFFFFF"
+        android:pathData="M65,43m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+    <path
+        android:fillColor="#B3FFFFFF"
+        android:pathData="M43,65m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+    <path
+        android:fillColor="#66E0FF"
+        android:pathData="M65,65m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+</vector>
