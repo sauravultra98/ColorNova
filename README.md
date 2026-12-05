@@ -27,14 +27,6 @@ A custom Android Home Launcher built for **ColorOS 17** (`minSdk 26` / `targetSd
 
 ---
 
-## Reference Screenshots
-
-| Rounded Frosted Context Popup | Blurred Wallpaper App Drawer |
-| :---: | :---: |
-| ![Context Popup](screenshots/context-popup-reference.jpg) | ![Blurred App Drawer](screenshots/blurred-drawer-reference.jpg) |
-
----
-
 ## ColorOS 17 Non-Root Platform Notes
 - **System Home Gesture Morphing:** On non-rooted ColorOS 17, the system navigation gesture bar's app-to-icon recents animation is bound to the stock system launcher (`Quickstep`). ColorNova provides full spring physics and clip-reveal launch/return animations inside the launcher, while optional **Accessibility Service** (`ColorNova Gesture Actions`) enables Lock Screen, Notifications, Quick Settings, and Recents from gestures without root.
 - **Notification Badges & Fluid Cloud:** Grant **Notification Access** in *ColorNova Settings → Setup & OTA* to enable live notification counts and Fluid Cloud alerts.
